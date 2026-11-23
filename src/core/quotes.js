@@ -1,0 +1,183 @@
+// Cotizaciones remotas. Es lo ÚNICO que la app trae de internet: nunca se envía
+// ningún dato del usuario, sólo se piden listas públicas de precios.
+import { CRYPTO_IDS, TYPES } from './model.js';
+import { pickRate, rateAt } from './fx.js';
+
+const D912 = 'https://data912.com/live/';
+export const AR_LISTS = ['arg_cedears', 'arg_stocks', 'arg_bonds', 'arg_corp', 'arg_notes'];
+
+export const SOURCES = [
+  { id: 'fx', name: 'DolarApi', site: 'https://dolarapi.com', urls: ['https://dolarapi.com/v1/dolares'],
+    gives: 'Dólar MEP (bolsa), CCL, oficial, blue y cripto' },
+  { id: 'ar', name: 'Data912', site: 'https://data912.com', urls: AR_LISTS.map((l) => D912 + l),
+    gives: 'CEDEARs, acciones argentinas, bonos, ONs y letras (BYMA, puede tener demora)' },
+  { id: 'us', name: 'Data912', site: 'https://data912.com', urls: [D912 + 'usa_stocks'],
+    gives: 'Acciones y ETFs de EE.UU. (y precio del subyacente de los CEDEARs)' },
+  { id: 'crypto', name: 'CoinGecko', site: 'https://www.coingecko.com', urls: ['https://api.coingecko.com/api/v3/simple/price'],
+    gives: 'Criptomonedas en USD con variación 24 h' },
+  { id: 'gold', name: 'Gold-API', site: 'https://gold-api.com', urls: ['https://api.gold-api.com/price/XAU'],
+    gives: 'Onza troy de oro (XAU) en USD' },
+  { id: 'fxHist', name: 'ArgentinaDatos', site: 'https://argentinadatos.com',
+    urls: ['https://api.argentinadatos.com/v1/cotizaciones/dolares/bolsa', 'https://api.argentinadatos.com/v1/cotizaciones/dolares/contadoconliqui'],
+    gives: 'MEP y CCL históricos: fijan el tipo de cambio de cada operación según su fecha' },
+];
+
+async function getJSON(url, timeout = 20000) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), timeout);
+  try {
+    const r = await fetch(url, { signal: ctl.signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await r.json();
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+// Listas de mercado en memoria (también alimentan el autocompletado de tickers)
+export const market = { ar: {}, arRaw: {}, us: {}, ts: null };
+
+function lastPrice(x) {
+  if (x.c != null && x.c > 0) return x.c;
+  if (x.px_bid > 0 && x.px_ask > 0) return (x.px_bid + x.px_ask) / 2;
+  return null;
+}
+
+// Moneda de un ticker de BYMA según el sufijo: "AL30D"/"YMCXD" en MEP,
+// "AL30C"/"YMCXC" en CCL. Sólo si existe una especie hermana (AL30, YMCXO,
+// o la par D/C) en la misma lista: así "YPFD" (pesos) no se confunde.
+export function arCcy(symbol) {
+  const last = symbol.slice(-1);
+  if (symbol.length < 3 || (last !== 'D' && last !== 'C')) return 'ARS';
+  const list = market.arRaw[symbol]?.list;
+  const base = symbol.slice(0, -1);
+  const twin = base + (last === 'D' ? 'C' : 'D');
+  const sib = [base, base + 'O', twin].some((s) => market.arRaw[s]?.list === list);
+  if (!sib) return 'ARS';
+  return last === 'D' ? 'MEP' : 'CCL';
+}
+
+// Para un ticker argentino: precio y moneda
+export function arQuote(symbol) {
+  const x = market.arRaw[symbol];
+  if (!x) return null;
+  const price = lastPrice(x);
+  if (price == null) return null;
+  return { price, ccy: arCcy(symbol), pct: x.pct_change ?? null };
+}
+
+// Trae todo lo que hace falta para los instrumentos cargados.
+// Devuelve { fx, prices, log } — prices sólo incluye lo que se pudo obtener.
+export async function fetchQuotes(state) {
+  const on = state.settings.sources;
+  const insts = Object.values(state.instruments);
+  const has = (src) => insts.some((i) => (TYPES[i.type]?.src || 'manual') === src);
+  const hasCedear = insts.some((i) => i.type === 'CEDEAR');
+  const log = [];
+  const prices = {};
+  let fx = null;
+  const now = new Date().toISOString();
+  const side = state.settings.fxSide;
+
+  const jobs = [];
+
+  if (on.fx) {
+    jobs.push(getJSON(SOURCES[0].urls[0]).then((rows) => {
+      const by = Object.fromEntries(rows.map((r) => [r.casa, r]));
+      fx = {
+        mep: pickRate(by.bolsa, side), ccl: pickRate(by.contadoconliqui, side),
+        oficial: pickRate(by.oficial, side), blue: pickRate(by.blue, side), cripto: pickRate(by.cripto, side),
+        ts: by.bolsa?.fechaActualizacion || now, src: 'DolarApi',
+      };
+      log.push({ src: 'DolarApi', ok: true, n: rows.length });
+    }).catch((e) => log.push({ src: 'DolarApi', ok: false, err: String(e.message || e) })));
+  }
+
+  if (on.ar && (has('ar') || hasCedear)) {
+    jobs.push(Promise.all(AR_LISTS.map((l) => getJSON(D912 + l).then((rows) => ({ l, rows }))))
+      .then((lists) => {
+        market.arRaw = {}; market.ar = {};
+        for (const { l, rows } of lists) for (const x of rows) {
+          market.arRaw[x.symbol] = { ...x, list: l };
+          market.ar[x.symbol] = lastPrice(x);
+        }
+        market.ts = now;
+        log.push({ src: 'Data912 BYMA', ok: true, n: Object.keys(market.arRaw).length });
+      }).catch((e) => log.push({ src: 'Data912 BYMA', ok: false, err: String(e.message || e) })));
+  }
+
+  if (on.us && (has('us') || hasCedear)) {
+    jobs.push(getJSON(D912 + 'usa_stocks').then((rows) => {
+      market.us = {};
+      market.usRaw = {};
+      for (const x of rows) { market.us[x.symbol] = lastPrice(x); market.usRaw[x.symbol] = x; }
+      log.push({ src: 'Data912 USA', ok: true, n: rows.length });
+    }).catch((e) => log.push({ src: 'Data912 USA', ok: false, err: String(e.message || e) })));
+  }
+
+  const cryptos = insts.filter((i) => i.type === 'CRYPTO');
+  if (on.crypto && cryptos.length) {
+    const ids = [...new Set(cryptos.map(cgId))];
+    const url = `${SOURCES[3].urls[0]}?ids=${ids.map(encodeURIComponent).join(',')}&vs_currencies=usd&include_24hr_change=true`;
+    jobs.push(getJSON(url).then((d) => {
+      for (const i of cryptos) {
+        const r = d[cgId(i)];
+        if (r?.usd) prices[i.key] = { price: r.usd, ccy: 'USD', pct: r.usd_24h_change ?? null, ts: now, src: 'CoinGecko' };
+      }
+      log.push({ src: 'CoinGecko', ok: true, n: Object.keys(d).length });
+    }).catch((e) => log.push({ src: 'CoinGecko', ok: false, err: String(e.message || e) })));
+  }
+
+  if (on.gold && has('gold')) {
+    jobs.push(getJSON(SOURCES[4].urls[0]).then((d) => {
+      for (const i of insts.filter((x) => x.type === 'GOLD')) prices[i.key] = { price: d.price, ccy: 'USD', ts: d.updatedAt || now, src: 'Gold-API' };
+      log.push({ src: 'Gold-API', ok: true, n: 1 });
+    }).catch((e) => log.push({ src: 'Gold-API', ok: false, err: String(e.message || e) })));
+  }
+
+  await Promise.all(jobs);
+
+  for (const i of insts) {
+    const src = TYPES[i.type]?.src;
+    if (src === 'ar' && market.ts) {
+      const q = arQuote(i.symbol);
+      if (q) prices[i.key] = { ...q, ccy: i.quoteCcy || q.ccy, ts: now, src: 'Data912' };
+    } else if (src === 'us' && market.us[i.symbol]) {
+      const x = market.usRaw[i.symbol];
+      prices[i.key] = { price: market.us[i.symbol], ccy: 'USD', pct: x?.pct_change ?? null, ts: now, src: 'Data912' };
+    }
+  }
+  return { fx, prices, log, ts: now };
+}
+
+export function cgId(inst) {
+  return inst.cgId || CRYPTO_IDS[inst.symbol] || inst.symbol.toLowerCase();
+}
+
+// ── TC histórico ─────────────────────────────────────────────────────────
+const HIST_KEY = 'investire:fxhist';
+let hist = null;
+
+function loadHist() {
+  if (hist) return hist;
+  try { hist = JSON.parse(localStorage.getItem(HIST_KEY)) || null; } catch { hist = null; }
+  return hist;
+}
+
+export async function ensureFxHistory(force = false) {
+  const h = loadHist();
+  const todayStr = new Date().toISOString().slice(0, 10);
+  if (h && h.fetched === todayStr && !force) return h;
+  const [mep, ccl] = await Promise.all(SOURCES[5].urls.map((u) => getJSON(u, 30000)));
+  hist = { fetched: todayStr, mep, ccl };
+  try { localStorage.setItem(HIST_KEY, JSON.stringify(hist)); } catch { /* lleno: queda en memoria */ }
+  return hist;
+}
+
+export function fxAt(date, side) {
+  const h = loadHist();
+  if (!h) return null;
+  const mep = rateAt(h.mep, date, side);
+  const ccl = rateAt(h.ccl, date, side);
+  return mep && ccl ? { mep, ccl } : null;
+}

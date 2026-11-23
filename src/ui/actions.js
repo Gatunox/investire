@@ -1,0 +1,287 @@
+// Acciones de la UI (data-act para clicks, data-change para cambios).
+import { app, toast, refreshQuotes, schedule } from '../main.js';
+import { emptyState, uid, today, instrumentKey, TYPES, CCY_LABEL, CCYS, FLOW_TYPES } from '../core/model.js';
+import { exportJSON, importJSON } from '../core/store.js';
+import { buildReport } from '../core/report.js';
+import { sortTxs, TX_KINDS } from '../core/ledger.js';
+import { parse } from './fmt.js';
+import { txForm, instForm, pfForm, cashForm, flowForm, receiveForm, yearEndForm } from './forms.js';
+import { label, defaultReportYear } from './views.js';
+
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const csvCell = (v) => {
+  const s = v == null ? '' : typeof v === 'number' ? String(Math.round(v * 1e6) / 1e6).replace('.', ',') : String(v);
+  return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+const csv = (rows) => '﻿' + rows.map((r) => r.map(csvCell).join(';')).join('\n');
+
+export const actions = {
+  tab(el) { app.view.tab = el.dataset.tab; app.render(); window.scrollTo(0, 0); },
+
+  theme() {
+    const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    try { localStorage.setItem('investire:theme', next); } catch { /* */ }
+  },
+
+  refresh() { refreshQuotes({ manualClick: true }); },
+
+  // selección de carteras: click = sólo esa; ⌘/Ctrl+click = agregar/quitar
+  'pf-all'() { app.state.selection = []; app.commit(); },
+  'pf-toggle'(el, e) {
+    const id = el.dataset.id;
+    const sel = app.state.selection;
+    if (e.metaKey || e.ctrlKey || e.shiftKey) {
+      app.state.selection = sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id];
+    } else {
+      app.state.selection = sel.length === 1 && sel[0] === id ? [] : [id];
+    }
+    app.commit();
+  },
+  'pf-new'() { pfForm(null); },
+  'pf-edit'(el) { pfForm(app.state.portfolios.find((p) => p.id === el.dataset.id)); },
+
+  'tx-new'() {
+    if (!app.state.portfolios.length) return pfForm(null);
+    txForm(null);
+  },
+  'tx-edit'(el) { txForm(app.state.txs.find((t) => t.id === el.dataset.id)); },
+  'tx-del'(el) {
+    const t = app.state.txs.find((x) => x.id === el.dataset.id);
+    if (!t || !confirm(`¿Borrar la operación de ${t.key} del ${t.date}?`)) return;
+    app.state.txs = app.state.txs.filter((x) => x.id !== t.id);
+    for (const f of app.state.flows) if (f.txIds?.includes(t.id)) { f.status = 'pending'; f.txIds = f.txIds.filter((i) => i !== t.id); }
+    app.commit();
+  },
+  'inst-open'(el) { instForm(el.dataset.key); },
+
+  'cash-new'() {
+    if (!app.state.portfolios.length) return pfForm(null);
+    cashForm(null);
+  },
+  'cash-edit'(el, e) {
+    if (e.target.closest('[data-act="cash-del"]')) return;
+    cashForm(app.state.cash.find((c) => c.id === el.dataset.id));
+  },
+  'cash-del'(el, e) {
+    e.stopPropagation();
+    if (!confirm('¿Borrar este saldo?')) return;
+    app.state.cash = app.state.cash.filter((c) => c.id !== el.dataset.id);
+    app.commit();
+  },
+
+  'flow-new'() { flowForm(null); },
+  'flow-edit'(el) { flowForm(app.state.flows.find((f) => f.id === el.dataset.id)); },
+  'flow-del'(el) {
+    if (!confirm('¿Borrar este cobro agendado? (las operaciones ya registradas no se borran)')) return;
+    app.state.flows = app.state.flows.filter((f) => f.id !== el.dataset.id);
+    app.commit();
+  },
+  'flow-receive'(el) { receiveForm(el.dataset.id); },
+  'opt-expire'(el) {
+    const [pid, key] = [el.dataset.id.slice(0, el.dataset.id.indexOf('|')), el.dataset.id.slice(el.dataset.id.indexOf('|') + 1)];
+    const inst = app.state.instruments[key];
+    if (!confirm(`¿Registrar que ${label(inst)} venció sin valor?`)) return;
+    app.state.txs.push({ id: uid(), pid, kind: 'EXPIRE', key, date: inst.option.expiry, qty: 0, price: 0, fee: 0, ccy: app.state.portfolios.find((p) => p.id === pid)?.usd || 'CCL', fx: null, note: 'Venció sin valor' });
+    app.commit();
+  },
+
+  'pnl-basis'(el) { app.view.pnlBasis = el.dataset.ccy; app.state.settings.pnlBasis = el.dataset.ccy; app.commit(); },
+  'type-filter'(el) { app.view.typeFilter = el.value; app.render(); },
+  split(el) { app.view.split = el.checked; app.render(); },
+  'tx-filter'(el) { app.view.txFilter = el.value; app.render(); },
+  'report-year'(el) { app.view.reportYear = Number(el.value); app.render(); },
+  'ye-edit'(el) { yearEndForm(Number(el.dataset.year)); },
+  print() { window.print(); },
+
+  'refresh-mode'(el) {
+    app.state.settings.refresh = el.value;
+    schedule();
+    app.commit();
+    toast(el.value === 'manual' ? 'Modo 100% offline: no se hará ninguna conexión automática' : 'Actualización automática activada');
+  },
+  'refresh-minutes'(el) { app.state.settings.minutes = Math.max(1, parseInt(el.value, 10) || 15); schedule(); app.commit(); },
+  'fx-side'(el) { app.state.settings.fxSide = el.value; app.commit(); toast('Se aplica en la próxima actualización'); },
+  'fx-manual'(el) {
+    const v = parse(el.value);
+    const fx = (app.state.quotes.fx ||= {});
+    fx[el.dataset.k] = v > 0 ? v : null;
+    fx.src = 'manual';
+    fx.ts = new Date().toISOString();
+    app.commit();
+  },
+  'src-toggle'(el) { app.state.settings.sources[el.dataset.id] = el.checked; app.commit(); },
+  'price-manual'(el) {
+    const k = el.dataset.key;
+    const v = parse(el.value);
+    const prev = app.state.quotes.prices[k];
+    if (!(v > 0)) { delete app.state.quotes.prices[k]; app.commit(); return; }
+    app.state.quotes.prices[k] = { price: v, ccy: prev?.ccy || app.state.instruments[k].quoteCcy || TYPES[app.state.instruments[k].type].quote, ts: new Date().toISOString(), src: 'manual' };
+    app.commit();
+  },
+  'price-ccy'(el) {
+    // queda en el instrumento: las próximas actualizaciones respetan la moneda elegida
+    app.state.instruments[el.dataset.key].quoteCcy = el.value;
+    const q = app.state.quotes.prices[el.dataset.key];
+    if (q) q.ccy = el.value;
+    app.commit();
+  },
+  'price-pin'(el) { app.state.instruments[el.dataset.key].pinManual = el.checked; app.commit(); },
+
+  export() {
+    download(`investire-respaldo-${today()}.json`, exportJSON(app.state), 'application/json');
+    toast('Respaldo descargado');
+  },
+  import() {
+    const inp = Object.assign(document.createElement('input'), { type: 'file', accept: '.json,application/json' });
+    inp.onchange = async () => {
+      const file = inp.files[0];
+      if (!file) return;
+      try {
+        const st = importJSON(await file.text());
+        if (app.state.txs.length && !confirm('Esto reemplaza todos los datos actuales por los del respaldo. ¿Seguir?')) return;
+        app.state = st;
+        schedule();
+        app.commit();
+        toast('Respaldo restaurado');
+      } catch (e) { toast('No se pudo restaurar: ' + e.message); }
+    };
+    inp.click();
+  },
+  reset() {
+    if (!confirm('¿Borrar TODOS los datos de Investire de este navegador? Bajá un respaldo antes: no se puede deshacer.')) return;
+    if (!confirm('Última confirmación: se borran carteras, operaciones, saldos y cobros.')) return;
+    const settings = app.state.settings;
+    app.state = emptyState();
+    app.state.settings = settings;
+    app.commit();
+  },
+
+  'export-csv'(el) {
+    const s = app.state;
+    const pfName = (id) => s.portfolios.find((p) => p.id === id)?.name || '';
+    if (el.dataset.what === 'txs') {
+      const rows = [['Fecha', 'Cartera', 'Operación', 'Concepto', 'Activo', 'Tipo', 'Cantidad', 'Precio', 'Importe', 'Moneda', 'Comisión', 'TC MEP', 'TC CCL', 'Nota']];
+      for (const t of sortTxs(s.txs)) {
+        const i = s.instruments[t.key];
+        if (!i) continue;
+        rows.push([t.date, pfName(t.pid), TX_KINDS[t.kind], t.sub ? FLOW_TYPES[t.sub] : '', label(i), TYPES[i.type].label, t.qty, t.price, t.amount, t.ccy, t.fee, t.fx?.mep, t.fx?.ccl, t.note]);
+      }
+      download(`investire-operaciones-${today()}.csv`, csv(rows), 'text/csv');
+      return;
+    }
+    const year = Number(el.dataset.year) || defaultReportYear();
+    const r = buildReport(s, year, app.pids(), { fx: app.fx(), prices: s.quotes.prices });
+    const C = CCYS;
+    const rows = [[`Investire — reporte ${year}`], []];
+    rows.push(['Resumen', ...C.map((k) => CCY_LABEL[k])]);
+    for (const [l, v] of [['Valor tenencia al 31/12', r.totals.value], ['Efectivo', r.totals.cash], ['Total', r.totals.total], ['Costo tenencia', r.totals.cost],
+      ['No realizado', r.totals.unrealized], ['Realizado (ventas)', r.totals.realized], ['Dividendos/cupones', r.totals.income], ['Amortizaciones', r.totals.amort], ['Comisiones', r.totals.fees]]) {
+      rows.push([l, ...C.map((k) => v[k])]);
+    }
+    const ev = (title, list, pnl) => {
+      rows.push([], [title]);
+      rows.push(['Fecha', 'Cartera', 'Activo', 'Cantidad', 'Precio', 'Moneda', 'Comisión', ...C.map((k) => 'Monto ' + CCY_LABEL[k]), ...(pnl ? C.map((k) => 'Resultado ' + CCY_LABEL[k]) : [])]);
+      for (const e of list) rows.push([e.tx.date, pfName(e.tx.pid), label(e.inst), e.tx.qty, e.tx.price, e.tx.ccy, e.tx.fee, ...C.map((k) => e.gross[k]), ...(pnl ? C.map((k) => e.realized?.[k]) : [])]);
+    };
+    ev('Compras', r.buys, false);
+    ev('Ventas', r.sells, true);
+    rows.push([], ['Cobros'], ['Fecha', 'Cartera', 'Activo', 'Concepto', 'Importe', 'Moneda', ...C.map((k) => CCY_LABEL[k])]);
+    for (const e of r.income) rows.push([e.tx.date, pfName(e.tx.pid), label(e.inst), FLOW_TYPES[e.tx.sub], e.tx.amount, e.tx.ccy, ...C.map((k) => e.cash[k])]);
+    rows.push([], [`Tenencia al 31/12/${year}`], ['Activo', 'Tipo', 'Cartera', 'Cantidad', 'Precio', 'Moneda precio', ...C.map((k) => 'Valor ' + CCY_LABEL[k]), ...C.map((k) => 'Costo ' + CCY_LABEL[k]), ...C.map((k) => 'No realizado ' + CCY_LABEL[k])]);
+    for (const h of r.holdings) rows.push([label(h.inst), TYPES[h.inst.type].label, h.pf?.name, h.pos.qty, h.quote?.price, h.quote?.ccy, ...C.map((k) => h.value?.[k]), ...C.map((k) => h.pos.basis[k]), ...C.map((k) => h.pnl?.[k])]);
+    rows.push([], ['Altas', ...r.altas.map((k) => label(s.instruments[k]))], ['Bajas', ...r.bajas.map((k) => label(s.instruments[k]))]);
+    download(`investire-reporte-${year}.csv`, csv(rows), 'text/csv');
+  },
+
+  demo() {
+    if (app.state.txs.length && !confirm('Esto reemplaza tus datos por datos de ejemplo. ¿Seguir?')) return;
+    const settings = app.state.settings;
+    const quotes = app.state.quotes;
+    app.state = demoState();
+    app.state.settings = settings;
+    if (quotes.fx) app.state.quotes = { ...quotes, prices: { ...quotes.prices, ...app.state.quotes.prices } };
+    app.commit();
+    refreshQuotes({ manualClick: settings.refresh !== 'manual' });
+    toast('Datos de ejemplo cargados. Borralos desde Carteras y ajustes.');
+  },
+};
+
+function demoState() {
+  const s = emptyState();
+  const P = (name, kind, country, usd, fees) => { const id = uid(); s.portfolios.push({ id, name, kind, country, usd, fees }); return id; };
+  const ar = P('Broker AR (ejemplo)', 'broker', 'AR', 'MEP', { pct: 0.5, min: 0, perUnit: 0, fixed: 0, marketPct: 0.08, ivaPct: 21 });
+  const ib = P('Broker exterior (ejemplo)', 'broker', 'EXT', 'CCL', { pct: 0, min: 1, perUnit: 0.65, fixed: 0, marketPct: 0, ivaPct: 0 });
+  const wal = P('Billetera cripto', 'wallet', 'EXT', 'CCL', { pct: 0.1, min: 0, perUnit: 0, fixed: 0, marketPct: 0, ivaPct: 0 });
+  const caja = P('Caja fuerte', 'custody', 'AR', 'MEP', { pct: 0, min: 0, perUnit: 0, fixed: 0, marketPct: 0, ivaPct: 0 });
+  const I = (type, symbol, extra = {}) => {
+    const key = instrumentKey(type, symbol, extra.option);
+    s.instruments[key] = { key, type, symbol, basis: TYPES[type].basis, name: '', ...extra };
+    return key;
+  };
+  const fx25a = { mep: 1180, ccl: 1200 }, fx25b = { mep: 1290, ccl: 1310 }, fx26 = { mep: 1450, ccl: 1480 };
+  const T = (pid, date, kind, key, qty, price, ccy, fee, fx, more = {}) => s.txs.push({ id: uid(), pid, date, kind, key, qty, price, ccy, fee, fx, note: '', ...more });
+
+  const aapl = I('CEDEAR', 'AAPL', { name: 'Apple' });
+  const meli = I('CEDEAR', 'MELI', { name: 'MercadoLibre' });
+  const spyC = I('CEDEAR', 'SPY', { name: 'S&P 500 ETF' });
+  const ggal = I('STOCK_AR', 'GGAL', { name: 'Grupo Galicia' });
+  const al30 = I('BOND', 'AL30', { name: 'Bonar 2030' });
+  const on = I('ON', 'YMCXD', { name: 'ON YPF (USD)' });
+  const lecap = I('LETRA', 'S30N6', { name: 'LECAP nov-26' });
+  const ko = I('STOCK_US', 'KO', { name: 'Coca-Cola' });
+  const nvda = I('STOCK_US', 'NVDA', { name: 'NVIDIA' });
+  const put = I('OPTION', 'KO', { option: { underlying: 'KO', right: 'P', strike: 90, expiry: '2026-12-18', multiplier: 100 } });
+  const btc = I('CRYPTO', 'BTC', { name: 'Bitcoin' });
+  const eth = I('CRYPTO', 'ETH', { name: 'Ethereum' });
+  const krug = I('GOLD', 'KRUGERRAND 1 OZ', { name: 'Krugerrand 1 oz', gold: { weight: 33.93, unit: 'g', fineness: 0.9167 } });
+  const bar = I('GOLD', 'LINGOTE 50 G', { name: 'Lingote 50 g', gold: { weight: 50, unit: 'g', fineness: 0.9999 } });
+
+  T(ar, '2025-03-10', 'BUY', aapl, 100, 13500, 'ARS', 81.8, fx25a);
+  T(ar, '2025-03-10', 'BUY', meli, 20, 23000, 'ARS', 278.3, fx25a);
+  T(ar, '2025-06-02', 'BUY', spyC, 60, 17800, 'ARS', 646.2, fx25b);
+  T(ar, '2025-06-02', 'BUY', ggal, 300, 6100, 'ARS', 1107.2, fx25b);
+  T(ar, '2025-09-15', 'SELL', ggal, 100, 5200, 'ARS', 314.6, fx25b);
+  T(ar, '2025-04-20', 'BUY', al30, 2000, 72000, 'ARS', 871.2, fx25a);
+  T(ar, '2025-07-09', 'INCOME', al30, 0, 0, 'MEP', 0, fx25b, { sub: 'AMORT', amount: 80 });
+  T(ar, '2025-07-09', 'INCOME', al30, 0, 0, 'MEP', 0, fx25b, { sub: 'COUPON', amount: 7.5 });
+  T(ar, '2025-10-01', 'BUY', on, 5000, 101.5, 'MEP', 30.7, fx25b);
+  T(ar, '2026-08-05', 'BUY', lecap, 1000000, 118.4, 'ARS', 0, fx26);
+  T(ib, '2025-02-01', 'BUY', ko, 30, 62.4, 'CCL', 1, fx25a);
+  T(ib, '2025-05-12', 'BUY', nvda, 15, 118, 'CCL', 1, fx25a);
+  T(ib, '2025-11-20', 'SELL', nvda, 5, 182, 'CCL', 1, fx25b);
+  T(ib, '2025-12-01', 'INCOME', ko, 0, 0, 'CCL', 0, fx25b, { sub: 'DIV', amount: 15.3 });
+  T(ib, '2026-10-20', 'SELL', put, 2, 1.85, 'CCL', 1.3, fx26, { note: 'Put vendida (cash secured)' });
+  T(wal, '2024-12-15', 'BUY', btc, 0.05, 98000, 'CCL', 4.9, { mep: 1100, ccl: 1120 });
+  T(wal, '2025-08-01', 'BUY', eth, 1.2, 3600, 'CCL', 4.3, fx25b);
+  T(caja, '2024-06-01', 'BUY', krug, 2, 2350, 'MEP', 0, { mep: 1350, ccl: 1300 });
+  T(caja, '2025-09-01', 'BUY', bar, 1, 5600, 'MEP', 0, fx25b);
+
+  // las opciones no tienen fuente gratuita: precio cargado a mano
+  s.quotes.prices[put] = { price: 1.2, ccy: 'USD', ts: new Date().toISOString(), src: 'manual' };
+
+  s.cash.push(
+    { id: uid(), pid: ar, label: 'Disponible pesos', ccy: 'ARS', amount: 850000, date: today() },
+    { id: uid(), pid: ar, label: 'Disponible USD', ccy: 'MEP', amount: 1200, date: today() },
+    { id: uid(), pid: ib, label: 'Cash', ccy: 'CCL', amount: 3400, date: today() },
+    { id: uid(), pid: caja, label: 'Dólares billete', ccy: 'MEP', amount: 5000, date: today() },
+  );
+  s.flows.push(
+    { id: uid(), key: lecap, date: '2026-11-30', type: 'MATURITY', perUnit: 131.32, ccy: 'ARS', status: 'pending' },
+    { id: uid(), key: on, date: '2026-12-15', type: 'COUPON', perUnit: 4.25, ccy: 'MEP', status: 'pending' },
+    { id: uid(), key: on, date: '2027-06-15', type: 'COUPON', perUnit: 4.25, ccy: 'MEP', status: 'pending' },
+    { id: uid(), key: al30, date: '2027-01-09', type: 'AMORT', perUnit: 8, ccy: 'MEP', status: 'pending' },
+    { id: uid(), key: al30, date: '2027-01-09', type: 'COUPON', perUnit: 0.6, ccy: 'MEP', status: 'pending' },
+    { id: uid(), key: ko, date: '2026-12-15', type: 'DIV', perUnit: 0.51, ccy: 'CCL', status: 'pending' },
+    { id: uid(), key: aapl, date: '2027-02-13', type: 'DIV', perUnit: 0.26, perShare: true, ccy: 'MEP', status: 'pending' },
+  );
+  return s;
+}

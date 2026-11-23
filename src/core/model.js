@@ -1,0 +1,135 @@
+// Modelo de datos: tipos de instrumento, monedas y valores por defecto.
+//
+// Monedas: todo importe lleva una de estas tres etiquetas.
+//   ARS  pesos
+//   MEP  dólares "locales" (dólar bolsa, cuenta en banco/broker argentino)
+//   CCL  dólares "afuera" (contado con liquidación / cable, broker del exterior)
+// Las tres vistas se calculan siempre a la vez usando ARS como pivote.
+export const CCYS = ['ARS', 'MEP', 'CCL'];
+export const CCY_LABEL = { ARS: 'ARS', MEP: 'USD MEP', CCL: 'USD CCL' };
+
+// basis: el precio se cotiza cada `basis` unidades (bonos/ONs/letras: cada 100 VN)
+// mult:  multiplicador del contrato (opciones: 100 acciones por contrato)
+// quote: moneda en la que se busca la cotización ('USD' = el dólar de la cartera)
+// src:   de dónde se busca el precio
+export const TYPES = {
+  CEDEAR:   { label: 'CEDEAR',            qty: 'CEDEARs',     basis: 1,   quote: 'ARS', src: 'ar' },
+  STOCK_AR: { label: 'Acción argentina',  qty: 'acciones',    basis: 1,   quote: 'ARS', src: 'ar' },
+  STOCK_US: { label: 'Acción / ETF exterior', qty: 'acciones', basis: 1,  quote: 'USD', src: 'us' },
+  BOND:     { label: 'Bono',              qty: 'VN',          basis: 100, quote: 'ARS', src: 'ar' },
+  ON:       { label: 'Obligación negociable', qty: 'VN',      basis: 100, quote: 'ARS', src: 'ar' },
+  LETRA:    { label: 'Letra (LECAP/Boncap)', qty: 'VN',       basis: 100, quote: 'ARS', src: 'ar' },
+  CRYPTO:   { label: 'Cripto',            qty: 'unidades',    basis: 1,   quote: 'USD', src: 'crypto' },
+  GOLD:     { label: 'Oro físico',        qty: 'piezas',      basis: 1,   quote: 'USD', src: 'gold' },
+  OPTION:   { label: 'Opción',            qty: 'contratos',   basis: 1,   quote: 'USD', src: 'manual' },
+  OTHER:    { label: 'Otro (precio manual)', qty: 'unidades', basis: 1,   quote: 'ARS', src: 'manual' },
+};
+
+export const FLOW_TYPES = {
+  DIV:      'Dividendo',
+  COUPON:   'Cupón / renta',
+  AMORT:    'Amortización',
+  MATURITY: 'Vencimiento (rescate total)',
+  OTHER:    'Otro cobro',
+};
+
+export const GRAMS_PER_OZ = 31.1034768;
+
+// Ratios CEDEAR de referencia (CEDEARs por acción subyacente). Pueden cambiar
+// con splits: la app muestra además un ratio estimado con precios de mercado y
+// el usuario puede corregir cualquiera en el instrumento.
+export const CEDEAR_RATIOS = {
+  AAPL: 20, MSFT: 30, GOOGL: 58, AMZN: 144, META: 24, MELI: 120, KO: 5,
+  SPY: 20, QQQ: 20, DIA: 20, IWM: 10, EEM: 5, BRKB: 22, JPM: 15, V: 18,
+  MA: 33, DIS: 12, BABA: 9, AMD: 10, XOM: 10, PFE: 4, MCD: 24, PG: 15,
+  JNJ: 15, NFLX: 48, WMT: 18,
+};
+
+// Símbolo -> id de CoinGecko para las cripto más comunes.
+export const CRYPTO_IDS = {
+  BTC: 'bitcoin', ETH: 'ethereum', USDT: 'tether', USDC: 'usd-coin',
+  SOL: 'solana', BNB: 'binancecoin', XRP: 'ripple', ADA: 'cardano',
+  DOGE: 'dogecoin', DOT: 'polkadot', MATIC: 'matic-network', LTC: 'litecoin',
+  AVAX: 'avalanche-2', LINK: 'chainlink', DAI: 'dai', PAXG: 'pax-gold',
+  TRX: 'tron', TON: 'the-open-network',
+};
+
+// Comisiones típicas, editables por cartera.
+//   pct       % sobre el monto bruto
+//   min       mínimo por operación (en la moneda de la operación)
+//   perUnit   fijo por unidad (por contrato en opciones, por acción en EE.UU.)
+//   fixed     fijo por orden
+//   marketPct derechos de mercado %
+//   ivaPct    IVA sobre comisión y derechos
+export const FEE_PRESETS = {
+  AR:  { pct: 0.5, min: 0, perUnit: 0, fixed: 0, marketPct: 0.08, ivaPct: 21 },
+  EXT: { pct: 0,   min: 0, perUnit: 0.65, fixed: 0, marketPct: 0, ivaPct: 0 },
+  NONE:{ pct: 0,   min: 0, perUnit: 0, fixed: 0, marketPct: 0, ivaPct: 0 },
+};
+
+export const PORTFOLIO_KINDS = {
+  broker: 'Broker',
+  bank: 'Banco',
+  wallet: 'Billetera / exchange',
+  custody: 'Custodia propia (caja fuerte, cold wallet)',
+};
+
+export function uid() {
+  return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+}
+
+export function today() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function emptyState() {
+  return {
+    version: 1,
+    settings: {
+      refresh: 'start',      // 'start' | 'interval' | 'manual' (100% offline)
+      minutes: 15,
+      fxSide: 'venta',       // 'venta' | 'compra' | 'medio'
+      pnlBasis: 'MEP',       // moneda del gráfico de ganancias
+      sources: { fx: true, ar: true, us: true, crypto: true, gold: true, fxHist: true },
+    },
+    portfolios: [],
+    instruments: {},
+    txs: [],
+    cash: [],
+    flows: [],
+    quotes: { fx: null, prices: {}, ts: null, log: [] },
+    snapshots: {},
+    yearEnd: {},
+    selection: [],           // ids de carteras visibles; vacío = todas
+  };
+}
+
+// Clave única de instrumento: TIPO:TICKER (el CEDEAR NVDA y la acción NVDA de
+// EE.UU. son instrumentos distintos). Opciones: SUBYACENTE YYYY-MM-DD C/P STRIKE
+export function instrumentKey(type, symbol, opt) {
+  const s = String(symbol || '').trim().toUpperCase();
+  if (type === 'OPTION' && opt) return `${s} ${opt.expiry} ${opt.right}${Number(opt.strike)}`;
+  return `${type}:${s}`;
+}
+
+// Factor de una operación: importe = cantidad × precio × unitFactor
+export function unitFactor(inst) {
+  const t = TYPES[inst.type] || TYPES.OTHER;
+  const mult = inst.type === 'OPTION' ? Number(inst.option?.multiplier || 100) : 1;
+  return mult / (inst.basis || t.basis);
+}
+
+// Factor de la cotización: valor = cantidad × cotización × quoteFactor.
+// Difiere de unitFactor sólo en el oro: se compra por pieza pero cotiza por onza fina.
+export function quoteFactor(inst) {
+  return inst.type === 'GOLD' ? goldFineOz(inst) : unitFactor(inst);
+}
+
+// Onzas troy finas por pieza de oro
+export function goldFineOz(inst) {
+  const g = inst.gold || {};
+  const w = Number(g.weight || 0);
+  const oz = g.unit === 'oz' ? w : w / GRAMS_PER_OZ;
+  return oz * Number(g.fineness ?? 0.999);
+}

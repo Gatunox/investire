@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<!--
+  Investire — tracker de portafolios 100% local
+  Copyright (C) 2026 Gatunox
+
+  This program is free software: you can redistribute it and/or modify it under
+  the terms of the GNU Affero General Public License as published by the Free
+  Software Foundation, either version 3 of the License, or (at your option) any
+  later version. It is distributed WITHOUT ANY WARRANTY. See
+  <https://www.gnu.org/licenses/>.
+
+  Source: https://github.com/Gatunox/investire
+
+  Privacidad: todos los datos viven en el navegador (localStorage). La política
+  de contenido de abajo limita las conexiones a las fuentes de cotización: la
+  página no puede enviar datos a ningún otro lado.
+-->
+<html lang="es" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src https://dolarapi.com https://data912.com https://api.coingecko.com https://api.gold-api.com https://api.argentinadatos.com; form-action 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="author" content="Gatunox">
+<meta name="description" content="Tracker de portafolios privado: todo queda en tu navegador. CEDEARs, bonos, ONs, letras, opciones, cripto, oro y efectivo en pesos, MEP y CCL a la vez.">
+<link rel="license" href="https://www.gnu.org/licenses/agpl-3.0.txt">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2310b981'/%3E%3Cpath d='M7 22l6-7 5 4 7-9' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<title>Investire</title>
+<link rel="stylesheet" href="src/styles.css">
+</head>
+<body>
+<div id="app"><p class="boot">Cargando…</p></div>
+<dialog id="modal"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>Investire necesita JavaScript. No envía tus datos a ningún servidor.</noscript>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

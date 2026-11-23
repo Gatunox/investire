@@ -1,0 +1,619 @@
+// Diálogos: alta/edición de operaciones, instrumentos, carteras, efectivo, cobros.
+import { TYPES, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, FEE_PRESETS, CEDEAR_RATIOS, CRYPTO_IDS,
+  instrumentKey, unitFactor, uid, today, goldFineOz } from '../core/model.js';
+import { calcFee, inferFee, effectiveFeePct } from '../core/fees.js';
+import { market, fxAt, ensureFxHistory, arQuote, cgId } from '../core/quotes.js';
+import { runLedger, sortTxs, TX_KINDS } from '../core/ledger.js';
+import { estimateRatio, cedearRatio } from '../core/valuation.js';
+import { yearEndBasis } from '../core/report.js';
+import { expandFlows } from '../core/flows.js';
+import { num, qty, money, esc, parse, date } from './fmt.js';
+import { label } from './views.js';
+import { app, toast } from '../main.js';
+
+const $ = (root, sel) => root.querySelector(sel);
+const val = (root, name) => root.querySelector(`[name="${name}"]`)?.value ?? '';
+const nval = (root, name) => parse(val(root, name));
+const fmtIn = (x, d = 2) => (Number.isFinite(x) && x !== 0 ? num(x, d).replace(/\./g, '') : '');
+
+// ── infraestructura ───────────────────────────────────────────────────────
+export function openModal({ title, body, onSave, saveLabel = 'Guardar', left = '', wide = false }) {
+  const dlg = document.getElementById('modal');
+  dlg.style.width = wide ? 'min(1000px, calc(100vw - 24px))' : '';
+  dlg.innerHTML = `<form method="dialog" novalidate>
+    <div class="m-head"><h2>${title}</h2><button type="button" class="ghost" data-close>✕</button></div>
+    <div class="m-body">${body}</div>
+    <div class="m-foot"><span class="left">${left}</span><button type="button" data-close>Cancelar</button>${onSave ? `<button type="submit" class="primary">${saveLabel}</button>` : ''}</div>
+  </form>`;
+  const form = dlg.querySelector('form');
+  dlg.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => dlg.close()));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!onSave) return dlg.close();
+    try {
+      if (onSave(form) !== false) { dlg.close(); app.commit(); }
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+  dlg.showModal();
+  return form;
+}
+
+const opt = (v, l, sel) => `<option value="${esc(v)}" ${String(sel) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
+const pfOptions = (sel) => app.state.portfolios.map((p) => opt(p.id, p.name, sel)).join('');
+const ccyOptions = (sel) => ['ARS', 'MEP', 'CCL'].map((k) => opt(k, CCY_LABEL[k], sel)).join('');
+
+function defaultPid() {
+  const sel = app.pids();
+  if (sel && sel.size === 1) return [...sel][0];
+  return app.state.portfolios[0]?.id;
+}
+
+function fxFor(d) {
+  const cur = app.fx();
+  if (d === today() && cur) return { fx: { mep: cur.mep, ccl: cur.ccl }, src: 'TC actual' };
+  const h = fxAt(d, app.state.settings.fxSide);
+  if (h) return { fx: h, src: `TC histórico del ${date(d)} (ArgentinaDatos)` };
+  return { fx: null, src: '' };
+}
+
+// ── Operación / alta de posición ──────────────────────────────────────────
+const LIST_BY_TYPE = { CEDEAR: ['arg_cedears'], STOCK_AR: ['arg_stocks'], BOND: ['arg_bonds'], ON: ['arg_corp'], LETRA: ['arg_notes', 'arg_bonds'] };
+
+function symbolOptions(type) {
+  const own = Object.values(app.state.instruments).filter((i) => i.type === type).map((i) => i.symbol);
+  let mk = [];
+  if (LIST_BY_TYPE[type]) mk = Object.values(market.arRaw).filter((x) => LIST_BY_TYPE[type].includes(x.list)).map((x) => x.symbol);
+  else if (type === 'STOCK_US') mk = Object.keys(market.us || {});
+  else if (type === 'CRYPTO') mk = Object.keys(CRYPTO_IDS);
+  return [...new Set([...own, ...mk])].slice(0, 3000).map((s) => `<option value="${esc(s)}">`).join('');
+}
+
+export function txForm(existing, preset = {}) {
+  const s = app.state;
+  const t = existing || {};
+  const inst0 = existing ? s.instruments[t.key] : preset.key ? s.instruments[preset.key] : null;
+  const type0 = inst0?.type || preset.type || 'CEDEAR';
+  const pid0 = t.pid || preset.pid || defaultPid();
+  const kind0 = t.kind || preset.kind || 'BUY';
+  const d0 = t.date || today();
+  const fx0 = t.fx || fxFor(d0).fx || {};
+  const o = inst0?.option || {};
+  const g = inst0?.gold || {};
+  const lock = !!inst0;
+
+  const body = `<div class="form" id="txf">
+    <label class="f s2">Cartera<select name="pid">${pfOptions(pid0)}</select></label>
+    <label class="f">Operación<select name="kind">${Object.entries(TX_KINDS).map(([k, l]) => opt(k, l, kind0)).join('')}</select></label>
+    <label class="f">Fecha<input type="date" name="date" value="${d0}"></label>
+
+    <label class="f">Tipo de activo<select name="type" ${lock ? 'disabled' : ''}>${Object.entries(TYPES).map(([k, v]) => opt(k, v.label, type0)).join('')}</select></label>
+    <label class="f s2" data-show="!OPTION,!GOLD">Ticker<input name="symbol" list="symlist" autocomplete="off" value="${esc(inst0?.symbol || '')}" ${lock ? 'disabled' : ''} placeholder="AAPL, AL30, YMCXD, BTC…" style="text-transform:uppercase"><span class="hint" id="symhint"></span></label>
+    <datalist id="symlist">${lock ? '' : symbolOptions(type0)}</datalist>
+    <label class="f" data-show="!OPTION,!GOLD">Nombre (opcional)<input name="name" value="${esc(inst0?.name || '')}"></label>
+
+    <fieldset data-show="OPTION"><legend>Contrato</legend>
+      <label class="f">Subyacente<input name="o_under" value="${esc(o.underlying || '')}" ${lock ? 'disabled' : ''} style="text-transform:uppercase" placeholder="SPY"></label>
+      <label class="f">Tipo<select name="o_right" ${lock ? 'disabled' : ''}>${opt('C', 'Call', o.right)}${opt('P', 'Put', o.right)}</select></label>
+      <label class="f">Strike<input class="n" name="o_strike" value="${fmtIn(Number(o.strike))}" ${lock ? 'disabled' : ''} inputmode="decimal"></label>
+      <label class="f">Vencimiento<input type="date" name="o_expiry" value="${o.expiry || ''}" ${lock ? 'disabled' : ''}></label>
+      <label class="f">Multiplicador<input class="n" name="o_mult" value="${o.multiplier || 100}" ${lock ? 'disabled' : ''}><span class="hint">acciones por contrato</span></label>
+      <p class="small muted s3" style="align-self:end">Vender para abrir = operación <b>Venta</b> sin tener la opción (queda en negativo). Para cerrar, una Compra. El precio es la prima por acción.</p>
+    </fieldset>
+
+    <fieldset data-show="GOLD"><legend>Pieza de oro</legend>
+      <label class="f s2">Descripción<input name="g_desc" value="${esc(inst0?.name || '')}" ${lock ? 'disabled' : ''} placeholder="Krugerrand 1 oz, lingote 100 g…"></label>
+      <label class="f">Peso por pieza<input class="n" name="g_weight" value="${fmtIn(Number(g.weight), 4)}" ${lock ? 'disabled' : ''} inputmode="decimal"></label>
+      <label class="f">Unidad<select name="g_unit" ${lock ? 'disabled' : ''}>${opt('g', 'gramos', g.unit || 'g')}${opt('oz', 'onzas troy', g.unit)}</select></label>
+      <label class="f s2">Ley (pureza)<select name="g_fine" ${lock ? 'disabled' : ''}>
+        ${[[0.9999, '24k · 999,9 (lingotes)'], [0.999, '24k · 999'], [0.9167, '22k · 916,7 (Krugerrand, Eagle)'], [0.9, '21,6k · 900 (Centenario, monedas antiguas)'], [0.75, '18k · 750']].map(([v, l]) => opt(v, l, g.fineness ?? 0.999)).join('')}
+      </select></label>
+      <p class="small muted s2" style="align-self:end" id="goldhint"></p>
+    </fieldset>
+
+    <label class="f" data-show="CRYPTO">ID CoinGecko<input name="cg" value="${esc(inst0?.cgId || '')}" placeholder="automático"><span class="hint">sólo si no la encuentra</span></label>
+    <label class="f" data-show="CEDEAR">Ratio CEDEAR<input class="n" name="ratio" value="${inst0?.ratio || ''}" inputmode="decimal" placeholder="auto"><span class="hint" id="ratiohint"></span></label>
+
+    <label class="f" data-show="!INCOME">Cantidad<input class="n" name="qty" value="${fmtIn(t.qty, 8)}" inputmode="decimal" required><span class="hint" id="qtyhint"></span></label>
+    <label class="f" data-show="!INCOME,!EXPIRE">Precio<input class="n" name="price" value="${fmtIn(t.price, 6)}" inputmode="decimal"><span class="hint" id="pricehint"></span></label>
+    <label class="f" data-show="INCOME">Concepto<select name="sub">${['DIV', 'COUPON', 'AMORT', 'OTHER'].map((k) => opt(k, FLOW_TYPES[k], t.sub || 'DIV')).join('')}</select></label>
+    <label class="f" data-show="INCOME">Importe cobrado<input class="n" name="amount" value="${fmtIn(t.amount)}" inputmode="decimal"></label>
+    <label class="f">Moneda<select name="ccy">${ccyOptions(t.ccy || '')}</select></label>
+
+    <fieldset data-show="!INCOME,!EXPIRE"><legend>Comisión</legend>
+      <label class="f">Comisión total<input class="n" name="fee" value="${fmtIn(t.fee)}" inputmode="decimal"><span class="hint" id="feehint"></span></label>
+      <label class="f">o neto del boleto<input class="n" name="net" inputmode="decimal" placeholder="opcional"><span class="hint">total debitado / acreditado</span></label>
+      <label class="chk small s2" style="align-self:center"><input type="checkbox" name="autofee" ${existing ? '' : 'checked'}> Calcular con la comisión de la cartera</label>
+    </fieldset>
+
+    <fieldset><legend>Tipo de cambio de la operación</legend>
+      <label class="f">MEP<input class="n" name="fx_mep" value="${fmtIn(fx0.mep)}" inputmode="decimal"></label>
+      <label class="f">CCL<input class="n" name="fx_ccl" value="${fmtIn(fx0.ccl)}" inputmode="decimal"></label>
+      <p class="small muted s2" style="align-self:end" id="fxhint">${existing ? 'Guardado con la operación.' : esc(fxFor(d0).src)}</p>
+    </fieldset>
+
+    <label class="f s4">Nota<input name="note" value="${esc(t.note || '')}"></label>
+    <div class="calc" id="txcalc"></div>
+  </div>`;
+
+  const form = openModal({
+    title: existing ? 'Editar operación' : 'Nueva operación',
+    body,
+    wide: true,
+    onSave: (f) => saveTx(f, existing, inst0),
+    left: existing ? '' : '<span class="small muted">Para una posición que ya tenés: Compra con la cantidad y el precio promedio.</span>',
+  });
+  bindTxForm(form, existing, inst0);
+}
+
+function bindTxForm(f, existing, inst0) {
+  const s = app.state;
+  let autoFee = !existing;
+  let ccyTouched = !!existing;
+  let fxTouched = !!existing;
+
+  const curType = () => inst0?.type || val(f, 'type');
+  const curPf = () => s.portfolios.find((p) => p.id === val(f, 'pid'));
+  const tmpInst = () => {
+    const type = curType();
+    if (inst0) return inst0;
+    return { type, symbol: val(f, 'symbol').toUpperCase(), option: { multiplier: nval(f, 'o_mult') || 100 },
+      gold: { weight: nval(f, 'g_weight'), unit: val(f, 'g_unit'), fineness: Number(val(f, 'g_fine')) } };
+  };
+
+  function visibility() {
+    const type = curType();
+    const kind = val(f, 'kind');
+    // data-show="A,!B": visible si coincide alguna condición positiva (si hay) y ninguna negada
+    const hit = (k) => k === type || k === kind;
+    f.querySelectorAll('[data-show]').forEach((el) => {
+      const conds = el.dataset.show.split(',');
+      const pos = conds.filter((c) => !c.startsWith('!'));
+      const negs = conds.filter((c) => c.startsWith('!')).map((c) => c.slice(1));
+      const show = (!pos.length || pos.some(hit)) && !negs.some(hit);
+      el.style.display = show ? '' : 'none';
+    });
+    const T = TYPES[type];
+    $(f, '[name="price"]').closest('label').firstChild.textContent =
+      type === 'OPTION' ? 'Prima por acción' : T.basis === 100 ? 'Precio cada 100 VN' : type === 'GOLD' ? 'Precio por pieza' : 'Precio (o promedio)';
+    $(f, '[name="qty"]').closest('label').firstChild.textContent = `Cantidad (${T.qty})`;
+  }
+
+  function defaultCcy() {
+    if (ccyTouched) return;
+    const type = curType();
+    const pf = curPf();
+    let c = TYPES[type].quote === 'USD' ? pf?.usd || 'CCL' : 'ARS';
+    const sym = val(f, 'symbol').toUpperCase();
+    const q = sym && arQuote(sym);
+    if (q) c = q.ccy;
+    $(f, '[name="ccy"]').value = c;
+  }
+
+  function hints() {
+    const type = curType();
+    const sym = (inst0?.symbol || val(f, 'symbol')).toUpperCase();
+    let h = '';
+    if (TYPES[type].src === 'ar' && sym) {
+      const q = arQuote(sym);
+      h = q ? `Último ${money(q.price, q.ccy)}` : market.ts ? '<span class="warn">no figura en BYMA (precio manual)</span>' : '';
+    } else if (type === 'STOCK_US' && sym && market.us?.[sym]) h = `Último US$ ${num(market.us[sym])}`;
+    else if (type === 'CRYPTO' && sym) h = `CoinGecko: ${esc(cgId({ symbol: sym, cgId: val(f, 'cg') }))}`;
+    $(f, '#symhint').innerHTML = h;
+    if (type === 'CEDEAR' && sym) {
+      const ref = CEDEAR_RATIOS[sym];
+      const est = estimateRatio(sym, market.ar, market.us, app.fx());
+      const off = ref && est && Math.abs(est / ref - 1) > 0.1;
+      $(f, '#ratiohint').innerHTML = [ref ? `referencia ${ref}:1` : '', est ? `mercado ≈ ${num(est, 1)}:1` : ''].filter(Boolean).join(' · ')
+        + (off ? ' <span class="warn">no coinciden: verificá en tu broker</span>' : '') || 'cargalo si lo sabés';
+    }
+    if (type === 'GOLD') {
+      const oz = goldFineOz(tmpInst());
+      $(f, '#goldhint').textContent = oz ? `${num(oz, 4)} oz troy finas por pieza (${num(oz * 31.1034768, 2)} g)` : '';
+    }
+  }
+
+  function calc() {
+    const inst = tmpInst();
+    const kind = val(f, 'kind');
+    const ccy = val(f, 'ccy');
+    const out = $(f, '#txcalc');
+    if (kind === 'INCOME') { out.innerHTML = `<span>Cobro: <b>${money(nval(f, 'amount'), ccy)}</b></span>`; return; }
+    const q = nval(f, 'qty');
+    const p = kind === 'EXPIRE' ? 0 : nval(f, 'price');
+    const gross = (q || 0) * (p || 0) * unitFactor(inst);
+    const pf = curPf();
+    if (autoFee && $(f, '[name="autofee"]').checked && kind !== 'EXPIRE') {
+      $(f, '[name="fee"]').value = fmtIn(calcFee(pf?.fees, gross, q));
+    }
+    const net = nval(f, 'net');
+    if (Number.isFinite(net) && net > 0) {
+      const inf = inferFee(kind, gross, net);
+      if (inf) $(f, '[name="fee"]').value = fmtIn(inf.fee);
+    }
+    const fee = nval(f, 'fee') || 0;
+    const total = kind === 'SELL' ? gross - fee : gross + fee;
+    $(f, '#feehint').textContent = gross ? `${num((fee / gross) * 100, 3)}% del bruto` : '';
+    const qh = $(f, '#qtyhint');
+    if (inst.type === 'CEDEAR' && q) {
+      const r = nval(f, 'ratio') || cedearRatio(inst);
+      qh.textContent = r ? `≈ ${qty(q / r)} acciones subyacentes` : '';
+    } else if (inst.type === 'OPTION' && q) qh.textContent = `${qty(q * (inst.option.multiplier || 100))} acciones`;
+    else qh.textContent = '';
+    out.innerHTML = `<span>Bruto: <b>${money(gross, ccy)}</b></span><span>Comisión: <b>${money(fee, ccy)}</b></span>
+      <span>${kind === 'SELL' ? 'Neto a cobrar' : 'Total a pagar'}: <b>${money(total, ccy)}</b></span>`;
+  }
+
+  async function onDate() {
+    if (fxTouched) return;
+    const d = val(f, 'date');
+    let r = fxFor(d);
+    if (!r.fx && d !== today() && s.settings.sources.fxHist && s.settings.refresh !== 'manual') {
+      $(f, '#fxhint').textContent = 'Buscando TC histórico…';
+      try { await ensureFxHistory(); r = fxFor(d); } catch { /* sin red */ }
+    }
+    if (r.fx) {
+      $(f, '[name="fx_mep"]').value = fmtIn(r.fx.mep);
+      $(f, '[name="fx_ccl"]').value = fmtIn(r.fx.ccl);
+    }
+    $(f, '#fxhint').textContent = r.fx ? r.src : 'Sin TC para esa fecha: cargalo a mano (si no, se usa el actual).';
+  }
+
+  f.addEventListener('input', (e) => {
+    const n = e.target.name;
+    if (n === 'fee') autoFee = false;
+    if (n === 'ccy') ccyTouched = true;
+    if (n === 'fx_mep' || n === 'fx_ccl') fxTouched = true;
+    if (n === 'symbol') { defaultCcy(); hints(); }
+    if (n === 'g_weight') hints();
+    calc();
+  });
+  f.addEventListener('change', (e) => {
+    const n = e.target.name;
+    if (n === 'type') {
+      $(f, '#symlist').innerHTML = symbolOptions(val(f, 'type'));
+      visibility(); defaultCcy(); hints();
+    }
+    if (n === 'kind') visibility();
+    if (n === 'pid') defaultCcy();
+    if (n === 'autofee') autoFee = e.target.checked;
+    if (n === 'date') onDate();
+    if (n === 'g_unit' || n === 'g_fine') hints();
+    calc();
+  });
+  visibility(); defaultCcy(); hints(); calc();
+  if (!existing && val(f, 'date') !== today()) onDate();
+}
+
+function saveTx(f, existing, inst0) {
+  const s = app.state;
+  const kind = val(f, 'kind');
+  const pid = val(f, 'pid');
+  if (!pid) throw new Error('Primero creá una cartera');
+  let inst = inst0;
+  if (!inst) {
+    const type = val(f, 'type');
+    let symbol = val(f, 'symbol').trim().toUpperCase();
+    let option, gold, name = val(f, 'name').trim();
+    if (type === 'OPTION') {
+      symbol = val(f, 'o_under').trim().toUpperCase();
+      option = { underlying: symbol, right: val(f, 'o_right'), strike: nval(f, 'o_strike'), expiry: val(f, 'o_expiry'), multiplier: nval(f, 'o_mult') || 100 };
+      if (!symbol || !Number.isFinite(option.strike) || !option.expiry) throw new Error('Completá subyacente, strike y vencimiento');
+    }
+    if (type === 'GOLD') {
+      name = val(f, 'g_desc').trim();
+      symbol = name.toUpperCase();
+      gold = { weight: nval(f, 'g_weight'), unit: val(f, 'g_unit'), fineness: Number(val(f, 'g_fine')) };
+      if (!name || !(gold.weight > 0)) throw new Error('Completá descripción y peso de la pieza');
+    }
+    if (!symbol) throw new Error('Falta el ticker');
+    const key = instrumentKey(type, symbol, option);
+    inst = s.instruments[key];
+    if (!inst) {
+      inst = { key, type, symbol, name, basis: TYPES[type].basis };
+      if (option) inst.option = option;
+      if (gold) inst.gold = gold;
+      s.instruments[key] = inst;
+    }
+  }
+  if (inst.type === 'CEDEAR') { const r = nval(f, 'ratio'); if (r > 0) inst.ratio = r; }
+  if (inst.type === 'CRYPTO' && val(f, 'cg').trim()) inst.cgId = val(f, 'cg').trim().toLowerCase();
+  if (!inst0 && val(f, 'name').trim() && inst.type !== 'GOLD') inst.name = val(f, 'name').trim();
+
+  const mep = nval(f, 'fx_mep'), ccl = nval(f, 'fx_ccl');
+  const tx = {
+    id: existing?.id || uid(), pid, kind, key: inst.key, date: val(f, 'date') || today(),
+    ccy: val(f, 'ccy'), fx: mep > 0 && ccl > 0 ? { mep, ccl } : null, note: val(f, 'note').trim(),
+  };
+  if (kind === 'INCOME') {
+    tx.sub = val(f, 'sub');
+    tx.amount = nval(f, 'amount');
+    if (!(tx.amount > 0)) throw new Error('Falta el importe');
+  } else {
+    tx.qty = Math.abs(nval(f, 'qty'));
+    tx.price = kind === 'EXPIRE' ? 0 : nval(f, 'price');
+    tx.fee = kind === 'EXPIRE' ? 0 : nval(f, 'fee') || 0;
+    if (!(tx.qty > 0)) throw new Error('Falta la cantidad');
+    if (kind !== 'EXPIRE' && !Number.isFinite(tx.price)) throw new Error('Falta el precio');
+  }
+  if (existing) s.txs[s.txs.findIndex((x) => x.id === existing.id)] = tx;
+  else s.txs.push(tx);
+  // precio inicial: el de mercado si ya está descargado; si no, el de la operación
+  const src = TYPES[inst.type].src;
+  const live = src === 'ar' ? arQuote(inst.symbol)
+    : src === 'us' && market.us?.[inst.symbol] ? { price: market.us[inst.symbol], ccy: 'USD' } : null;
+  if (live && !inst.pinManual && !s.quotes.prices[inst.key]) {
+    s.quotes.prices[inst.key] = { ...live, ccy: inst.quoteCcy || live.ccy, ts: market.ts, src: 'Data912' };
+  } else if (!s.quotes.prices[inst.key] && kind !== 'INCOME' && tx.price > 0) {
+    const tccy = inst.type === 'GOLD' ? null : tx.ccy;
+    if (tccy) s.quotes.prices[inst.key] = { price: tx.price, ccy: tccy, ts: new Date().toISOString(), src: 'manual' };
+  }
+  toast(existing ? 'Operación actualizada' : 'Operación agregada');
+}
+
+// ── Instrumento ───────────────────────────────────────────────────────────
+export function instForm(key) {
+  const s = app.state;
+  const inst = s.instruments[key];
+  if (!inst) return;
+  const txs = sortTxs(s.txs.filter((t) => t.key === key)).reverse();
+  const est = inst.type === 'CEDEAR' ? estimateRatio(inst.symbol, market.ar, market.us, app.fx()) : null;
+  const g = inst.gold || {};
+  const body = `<div class="form">
+    <label class="f s2">Nombre<input name="name" value="${esc(inst.name || '')}"></label>
+    <label class="f">Tipo<input value="${esc(TYPES[inst.type].label)}" disabled></label>
+    <label class="f">Clave<input value="${esc(inst.key)}" disabled></label>
+    ${inst.type === 'CEDEAR' ? `<label class="f">Ratio (CEDEARs por acción)<input class="n" name="ratio" value="${inst.ratio || ''}" placeholder="${CEDEAR_RATIOS[inst.symbol] || ''}"><span class="hint">${CEDEAR_RATIOS[inst.symbol] ? `referencia ${CEDEAR_RATIOS[inst.symbol]}:1` : 'sin referencia'}${est ? ` · mercado ≈ ${num(est, 1)}:1` : ''}</span></label>` : ''}
+    ${inst.type === 'CRYPTO' ? `<label class="f">ID CoinGecko<input name="cg" value="${esc(inst.cgId || '')}" placeholder="${esc(cgId(inst))}"></label>` : ''}
+    ${inst.type === 'GOLD' ? `<label class="f">Peso por pieza<input class="n" name="g_weight" value="${fmtIn(Number(g.weight), 4)}"></label>
+      <label class="f">Unidad<select name="g_unit">${opt('g', 'gramos', g.unit)}${opt('oz', 'onzas troy', g.unit)}</select></label>
+      <label class="f">Ley<input class="n" name="g_fine" value="${g.fineness ?? 0.999}"></label>
+      <p class="small muted" style="align-self:end">${num(goldFineOz(inst), 4)} oz finas por pieza</p>` : ''}
+    ${inst.type === 'OPTION' ? `<p class="s4 small muted">${inst.option.right === 'C' ? 'Call' : 'Put'} sobre ${esc(inst.option.underlying)}, strike ${num(Number(inst.option.strike))}, vence ${date(inst.option.expiry)}, ×${inst.option.multiplier}.</p>` : ''}
+  </div>
+  <h3>Operaciones (${txs.length})</h3>
+  ${txs.length ? `<div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Cartera</th><th>Tipo</th><th class="n">Cant.</th><th class="n">Precio / importe</th></tr></thead><tbody>
+    ${txs.map((t) => `<tr><td>${date(t.date)}</td><td>${esc(s.portfolios.find((p) => p.id === t.pid)?.name || '')}</td><td>${t.kind === 'INCOME' ? FLOW_TYPES[t.sub] : TX_KINDS[t.kind]}</td><td class="n">${t.kind === 'INCOME' ? '' : qty(t.qty)}</td><td class="n">${money(t.kind === 'INCOME' ? t.amount : t.price, t.ccy)}</td></tr>`).join('')}
+  </tbody></table></div>` : ''}`;
+  const form = openModal({
+    title: esc(label(inst)),
+    body,
+    wide: true,
+    left: `<button type="button" data-x="buy">+ Operación</button> <button type="button" data-x="flow">+ Agendar cobro</button> ${txs.length ? '' : '<button type="button" class="danger" data-x="del">Borrar</button>'}`,
+    onSave: (f) => {
+      inst.name = val(f, 'name').trim();
+      if (inst.type === 'CEDEAR') { const r = nval(f, 'ratio'); inst.ratio = r > 0 ? r : undefined; }
+      if (inst.type === 'CRYPTO') inst.cgId = val(f, 'cg').trim().toLowerCase() || undefined;
+      if (inst.type === 'GOLD') inst.gold = { weight: nval(f, 'g_weight'), unit: val(f, 'g_unit'), fineness: nval(f, 'g_fine') };
+    },
+  });
+  form.querySelector('[data-x="buy"]').addEventListener('click', () => txForm(null, { key }));
+  form.querySelector('[data-x="flow"]').addEventListener('click', () => flowForm(null, key));
+  form.querySelector('[data-x="del"]')?.addEventListener('click', () => {
+    delete s.instruments[key]; delete s.quotes.prices[key];
+    s.flows = s.flows.filter((x) => x.key !== key);
+    document.getElementById('modal').close(); app.commit();
+  });
+}
+
+// ── Cartera ───────────────────────────────────────────────────────────────
+export function pfForm(existing) {
+  const s = app.state;
+  const p = existing || { country: 'AR', usd: 'MEP', kind: 'broker', fees: { ...FEE_PRESETS.AR } };
+  const f0 = p.fees || {};
+  const eff = existing ? effectiveFeePct(s.txs.filter((t) => t.pid === p.id), s.instruments, unitFactor) : null;
+  const body = `<div class="form">
+    <label class="f s2">Nombre<input name="name" value="${esc(p.name || '')}" placeholder="Balanz, IOL, Interactive Brokers, Galicia, Binance…" required></label>
+    <label class="f">Tipo<select name="kind">${Object.entries(PORTFOLIO_KINDS).map(([k, l]) => opt(k, l, p.kind)).join('')}</select></label>
+    <label class="f">Plaza<select name="country">${opt('AR', 'Argentina', p.country)}${opt('EXT', 'Exterior', p.country)}</select></label>
+    <label class="f s2">Sus dólares son<select name="usd">${opt('MEP', 'USD MEP (dólar local)', p.usd)}${opt('CCL', 'USD CCL / cable (afuera)', p.usd)}</select><span class="hint">Se usa para valuar acciones del exterior, cripto, oro y opciones de esta cartera</span></label>
+    <fieldset><legend>Comisiones por operación</legend>
+      <label class="f">Comisión %<input class="n" name="pct" value="${f0.pct ?? 0}" inputmode="decimal"></label>
+      <label class="f">Mínimo por orden<input class="n" name="min" value="${f0.min ?? 0}" inputmode="decimal"></label>
+      <label class="f">Por unidad / contrato<input class="n" name="perUnit" value="${f0.perUnit ?? 0}" inputmode="decimal"></label>
+      <label class="f">Fijo por orden<input class="n" name="fixed" value="${f0.fixed ?? 0}" inputmode="decimal"></label>
+      <label class="f">Derechos de mercado %<input class="n" name="marketPct" value="${f0.marketPct ?? 0}" inputmode="decimal"></label>
+      <label class="f">IVA %<input class="n" name="ivaPct" value="${f0.ivaPct ?? 0}" inputmode="decimal"><span class="hint">sobre comisión y derechos</span></label>
+      <div class="s2 toolbar" style="align-self:end"><button type="button" data-preset="AR">Típica Argentina</button><button type="button" data-preset="EXT">Típica exterior</button><button type="button" data-preset="NONE">Sin comisión</button></div>
+      ${eff ? `<p class="s4 small">Según tus operaciones, esta cartera cobró en promedio <b>${num(eff.pct, 3)}%</b> (${eff.n} operaciones). <button type="button" data-useeff="${eff.pct}">Usar como comisión %</button></p>` : ''}
+    </fieldset>
+  </div>`;
+  const form = openModal({
+    title: existing ? 'Editar cartera' : 'Nueva cartera',
+    body,
+    left: existing ? '<button type="button" class="danger" data-x="del">Borrar cartera</button>' : '',
+    onSave: (f) => {
+      const name = val(f, 'name').trim();
+      if (!name) throw new Error('Poné un nombre');
+      const fees = Object.fromEntries(['pct', 'min', 'perUnit', 'fixed', 'marketPct', 'ivaPct'].map((k) => [k, nval(f, k) || 0]));
+      const data = { name, kind: val(f, 'kind'), country: val(f, 'country'), usd: val(f, 'usd'), fees };
+      if (existing) Object.assign(existing, data);
+      else { s.portfolios.push({ id: uid(), ...data }); }
+      toast(existing ? 'Cartera actualizada' : 'Cartera creada');
+    },
+  });
+  const setFees = (fees) => Object.entries(fees).forEach(([k, v]) => { const el = form.querySelector(`[name="${k}"]`); if (el) el.value = v; });
+  form.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => setFees(FEE_PRESETS[b.dataset.preset])));
+  form.querySelector('[data-useeff]')?.addEventListener('click', (e) => setFees({ pct: num(Number(e.target.dataset.useeff), 3).replace(',', '.'), marketPct: 0, ivaPct: 0, min: 0, fixed: 0 }));
+  form.querySelector('[name="country"]').addEventListener('change', (e) => {
+    form.querySelector('[name="usd"]').value = e.target.value === 'EXT' ? 'CCL' : 'MEP';
+    if (!existing) setFees(FEE_PRESETS[e.target.value]);
+  });
+  form.querySelector('[data-x="del"]')?.addEventListener('click', () => {
+    const n = s.txs.filter((t) => t.pid === existing.id).length + s.cash.filter((c) => c.pid === existing.id).length;
+    if (!confirm(`¿Borrar "${existing.name}"${n ? ` y sus ${n} operaciones/saldos` : ''}? No se puede deshacer.`)) return;
+    s.portfolios = s.portfolios.filter((x) => x.id !== existing.id);
+    s.txs = s.txs.filter((t) => t.pid !== existing.id);
+    s.cash = s.cash.filter((c) => c.pid !== existing.id);
+    s.selection = s.selection.filter((x) => x !== existing.id);
+    document.getElementById('modal').close(); app.commit();
+  });
+}
+
+// ── Efectivo ──────────────────────────────────────────────────────────────
+export function cashForm(existing) {
+  const s = app.state;
+  const c = existing || { pid: defaultPid(), ccy: 'ARS', date: today() };
+  openModal({
+    title: existing ? 'Editar saldo' : 'Agregar saldo',
+    body: `<div class="form">
+      <label class="f s2">Cartera / entidad<select name="pid">${pfOptions(c.pid)}</select></label>
+      <label class="f s2">Cuenta<input name="label" value="${esc(c.label || '')}" placeholder="Caja de ahorro USD, saldo disponible, billetera…"></label>
+      <label class="f">Moneda<select name="ccy">${ccyOptions(c.ccy)}</select></label>
+      <label class="f">Saldo<input class="n" name="amount" value="${fmtIn(c.amount)}" inputmode="decimal" required></label>
+      <label class="f">Al día<input type="date" name="date" value="${c.date || today()}"></label>
+      <p class="small muted s4">Dólares en un banco o broker argentino: USD MEP. Dólares afuera (broker del exterior, cuenta en EE.UU.) o stablecoins: USD CCL.</p>
+    </div>`,
+    onSave: (f) => {
+      const amount = nval(f, 'amount');
+      if (!Number.isFinite(amount)) throw new Error('Falta el saldo');
+      const data = { pid: val(f, 'pid'), label: val(f, 'label').trim(), ccy: val(f, 'ccy'), amount, date: val(f, 'date') || today() };
+      if (existing) Object.assign(existing, data);
+      else s.cash.push({ id: uid(), ...data });
+    },
+  });
+}
+
+// ── Cobros ────────────────────────────────────────────────────────────────
+export function flowForm(existing, key0) {
+  const s = app.state;
+  const fl = existing || { key: key0, date: today(), type: 'DIV', ccy: 'MEP' };
+  const insts = Object.values(s.instruments).filter((i) => i.type !== 'OPTION');
+  const body = `<div class="form" id="flf">
+    <label class="f s2">Activo<select name="key">${insts.map((i) => opt(i.key, `${label(i)} · ${TYPES[i.type].label}`, fl.key)).join('')}</select></label>
+    <label class="f">Tipo<select name="type">${Object.entries(FLOW_TYPES).map(([k, l]) => opt(k, l, fl.type)).join('')}</select></label>
+    <label class="f">Fecha<input type="date" name="date" value="${fl.date}"></label>
+    <label class="f"><span id="pulbl">Monto por unidad</span><input class="n" name="perUnit" value="${fmtIn(Number(fl.perUnit), 6)}" inputmode="decimal" required><span class="hint" id="puhint"></span></label>
+    <label class="f">Moneda<select name="ccy">${ccyOptions(fl.ccy)}</select></label>
+    <label class="chk small s2" id="pershare" style="align-self:center"><input type="checkbox" name="perShare" ${fl.perShare ? 'checked' : ''}> El monto es por acción subyacente (se divide por el ratio)</label>
+    ${existing ? '' : `<fieldset><legend>Repetir (cupones, dividendos trimestrales)</legend>
+      <label class="f">Cantidad de pagos<input class="n" name="rep" value="1" inputmode="numeric"></label>
+      <label class="f">Cada (meses)<input class="n" name="every" value="6" inputmode="numeric"></label>
+      <p class="small muted s2" style="align-self:end">Para una ON con cupón semestral por 3 años: 6 pagos cada 6 meses.</p></fieldset>`}
+    <label class="f s4">Nota<input name="note" value="${esc(fl.note || '')}"></label>
+  </div>`;
+  const form = openModal({
+    title: existing ? 'Editar cobro' : 'Agendar cobro',
+    body,
+    onSave: (f) => {
+      const base = { key: val(f, 'key'), type: val(f, 'type'), perUnit: nval(f, 'perUnit'), ccy: val(f, 'ccy'), perShare: $(f, '[name="perShare"]').checked, note: val(f, 'note').trim() };
+      if (!(base.perUnit > 0)) throw new Error('Falta el monto');
+      if (!base.key) throw new Error('Elegí un activo');
+      if (existing) { Object.assign(existing, base, { date: val(f, 'date') }); return; }
+      const rep = Math.max(1, Math.min(120, parseInt(val(f, 'rep'), 10) || 1));
+      const every = Math.max(1, parseInt(val(f, 'every'), 10) || 6);
+      const d0 = val(f, 'date');
+      for (let i = 0; i < rep; i++) s.flows.push({ id: uid(), ...base, date: addMonths(d0, i * every), status: 'pending' });
+      toast(rep > 1 ? `${rep} cobros agendados` : 'Cobro agendado');
+    },
+  });
+  const upd = () => {
+    const inst = s.instruments[val(form, 'key')];
+    if (!inst) return;
+    const b = TYPES[inst.type].basis === 100;
+    $(form, '#pulbl').textContent = b ? 'Monto cada 100 VN' : 'Monto por unidad';
+    $(form, '#puhint').textContent = b ? 'ej. cupón 4,5 = US$ 4,50 cada 100 nominales' : val(form, 'type') === 'MATURITY' ? 'precio de rescate' : '';
+    $(form, '#pershare').style.display = inst.type === 'CEDEAR' ? '' : 'none';
+  };
+  form.addEventListener('change', upd);
+  upd();
+}
+
+function addMonths(d, n) {
+  const [y, m, dd] = d.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1 + n, 1));
+  const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+  t.setUTCDate(Math.min(dd, last));
+  return t.toISOString().slice(0, 10);
+}
+
+export function receiveForm(flowId) {
+  const s = app.state;
+  const f = expandFlows(s, null).find((x) => x.flow.id === flowId);
+  if (!f) return;
+  const isMat = f.flow.type === 'MATURITY';
+  const body = `<p class="small muted" style="margin-bottom:10px">${esc(label(f.inst))} · ${FLOW_TYPES[f.flow.type]} del ${date(f.flow.date)}. Corregí el importe si lo cobrado fue distinto (retenciones, redondeos).</p>
+    <div class="form">
+      <label class="f">Fecha de cobro<input type="date" name="date" value="${f.flow.date}"></label>
+      <div class="s3"></div>
+      ${f.parts.map((p, i) => `<label class="f s2">${esc(s.portfolios.find((x) => x.id === p.pid)?.name || '')} · ${qty(p.qty)}<input class="n" name="amt${i}" value="${fmtIn(p.amount)}" inputmode="decimal"><span class="hint">${CCY_LABEL[f.flow.ccy]}${isMat ? ' · cierra la posición' : ''}</span></label>`).join('')}
+    </div>`;
+  openModal({
+    title: 'Registrar cobro',
+    body,
+    saveLabel: 'Registrar',
+    onSave: (form) => {
+      const d = val(form, 'date');
+      const fxr = fxFor(d).fx || (app.fx() ? { mep: app.fx().mep, ccl: app.fx().ccl } : null);
+      const ids = [];
+      f.parts.forEach((p, i) => {
+        const amount = nval(form, 'amt' + i);
+        if (!(amount > 0)) return;
+        const id = uid();
+        ids.push(id);
+        if (isMat) {
+          const price = amount / (p.qty * unitFactor(f.inst));
+          s.txs.push({ id, pid: p.pid, kind: 'SELL', key: f.inst.key, date: d, qty: p.qty, price, fee: 0, ccy: f.flow.ccy, fx: fxr, note: 'Vencimiento' });
+        } else {
+          s.txs.push({ id, pid: p.pid, kind: 'INCOME', sub: f.flow.type === 'OTHER' ? 'OTHER' : f.flow.type, key: f.inst.key, date: d, amount, ccy: f.flow.ccy, fx: fxr, note: '' });
+        }
+      });
+      f.flow.status = 'received';
+      f.flow.txIds = ids;
+      toast('Cobro registrado en Operaciones');
+    },
+  });
+}
+
+// ── Precios al 31/12 ──────────────────────────────────────────────────────
+export function yearEndForm(year) {
+  const s = app.state;
+  const end = `${year}-12-31`;
+  const cur = { fx: app.fx(), prices: s.quotes.prices };
+  const basis = yearEndBasis(s, year, cur);
+  const man = s.yearEnd[year] || {};
+  const hist = fxAt(end, s.settings.fxSide);
+  const fx = man.fx || hist || basis.fx || {};
+  const { positions } = runLedger(s, { to: end, fxFallback: cur.fx });
+  const keys = [...new Set([...positions.values()].filter((p) => Math.abs(p.qty) > 1e-9).map((p) => p.key))];
+  const body = `<p class="small muted" style="margin-bottom:10px">Valores para valuar la tenencia al 31/12/${year}. Se completan con la foto guardada más cercana${hist ? ' y el TC histórico' : ''}; corregí lo que haga falta.</p>
+    <div class="form">
+      <label class="f">MEP al 31/12<input class="n" name="mep" value="${fmtIn(fx.mep)}"></label>
+      <label class="f">CCL al 31/12<input class="n" name="ccl" value="${fmtIn(fx.ccl)}"></label>
+      <div class="s2" style="align-self:end"><button type="button" data-x="hist">Traer TC histórico</button></div>
+    </div>
+    <h3>Precios</h3>
+    <div class="tbl-wrap"><table><thead><tr><th>Activo</th><th class="n">Precio al 31/12</th><th>Moneda</th></tr></thead><tbody>
+      ${keys.map((k, i) => {
+        const inst = s.instruments[k];
+        const q = basis.prices[k];
+        return `<tr><td><b>${esc(label(inst))}</b> <span class="small faint">${TYPES[inst.type].label}</span><input type="hidden" name="k${i}" value="${esc(k)}"></td>
+          <td class="n"><input class="n" name="p${i}" value="${q ? fmtIn(q.price, 4) : ''}" style="width:140px"></td>
+          <td><select name="c${i}" style="width:auto">${['ARS', 'USD', 'MEP', 'CCL'].map((c) => opt(c, c === 'USD' ? 'USD (de la cartera)' : CCY_LABEL[c], q?.ccy || TYPES[inst.type].quote)).join('')}</select></td></tr>`;
+      }).join('')}
+    </tbody></table></div>`;
+  const form = openModal({
+    title: `Precios y TC al 31/12/${year}`,
+    body,
+    wide: true,
+    onSave: (f) => {
+      const prices = {};
+      keys.forEach((k, i) => {
+        const p = nval(f, 'p' + i);
+        if (p > 0) prices[k] = { price: p, ccy: val(f, 'c' + i) };
+      });
+      const mep = nval(f, 'mep'), ccl = nval(f, 'ccl');
+      s.yearEnd[year] = { fx: mep > 0 && ccl > 0 ? { mep, ccl } : null, prices };
+      toast('Valores al 31/12 guardados');
+    },
+  });
+  form.querySelector('[data-x="hist"]').addEventListener('click', async () => {
+    try {
+      await ensureFxHistory();
+      const h = fxAt(end, s.settings.fxSide);
+      if (h) { form.querySelector('[name="mep"]').value = fmtIn(h.mep); form.querySelector('[name="ccl"]').value = fmtIn(h.ccl); }
+      else toast('No hay TC para esa fecha');
+    } catch (e) { toast('No se pudo traer: ' + e.message); }
+  });
+}

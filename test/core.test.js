@@ -1,0 +1,196 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { emptyState, instrumentKey, goldFineOz, quoteFactor } from '../src/core/model.js';
+import { conv, rateAt } from '../src/core/fx.js';
+import { runLedger, avgPrice } from '../src/core/ledger.js';
+import { valuePositions, mergeByInstrument, estimateRatio } from '../src/core/valuation.js';
+import { calcFee, inferFee } from '../src/core/fees.js';
+import { buildReport } from '../src/core/report.js';
+import { expandFlows } from '../src/core/flows.js';
+
+const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
+
+function setup() {
+  const s = emptyState();
+  s.portfolios.push({ id: 'p1', name: 'AR', usd: 'MEP' }, { id: 'p2', name: 'IB', usd: 'CCL' });
+  const add = (type, symbol, extra = {}) => {
+    const key = instrumentKey(type, symbol, extra.option);
+    s.instruments[key] = { key, type, symbol, ...extra };
+    return key;
+  };
+  return { s, add };
+}
+let n = 0;
+const tx = (o) => ({ id: 't' + n++, fee: 0, ...o });
+
+test('conv usa ARS como pivote', () => {
+  const r = conv(100, 'MEP', { mep: 1000, ccl: 1100 });
+  close(r.ARS, 100000); close(r.MEP, 100); close(r.CCL, 100000 / 1100);
+});
+
+test('rateAt toma el último dato <= fecha', () => {
+  const s = [{ fecha: '2025-01-01', venta: 1 }, { fecha: '2025-01-03', venta: 3 }];
+  assert.equal(rateAt(s, '2025-01-02', 'venta'), 1);
+  assert.equal(rateAt(s, '2025-01-03', 'venta'), 3);
+  assert.equal(rateAt(s, '2024-12-31', 'venta'), 0);
+});
+
+test('compra en ARS con TC histórico: ganancia en pesos pero pérdida en dólares', () => {
+  const { s, add } = setup();
+  const k = add('CEDEAR', 'AAPL');
+  s.txs.push(tx({ pid: 'p1', date: '2025-01-10', kind: 'BUY', key: k, qty: 10, price: 1000, ccy: 'ARS', fx: { mep: 1000, ccl: 1000 } }));
+  const { positions } = runLedger(s, {});
+  const pos = positions.get('p1|' + k);
+  close(pos.basis.ARS, 10000); close(pos.basis.MEP, 10);
+  // hoy: el CEDEAR subió 20% en pesos, pero el dólar subió 50%
+  const rows = valuePositions(s, positions, { [k]: { price: 1200, ccy: 'ARS' } }, { mep: 1500, ccl: 1500 });
+  close(rows[0].pnl.ARS, 2000);
+  close(rows[0].pnl.MEP, 12000 / 1500 - 10);
+  assert.ok(rows[0].pnl.MEP < 0);
+  close(avgPrice(pos, s.instruments[k], 'ARS'), 1000);
+});
+
+test('venta parcial realiza ganancia por costo promedio, con comisiones', () => {
+  const { s, add } = setup();
+  const k = add('STOCK_US', 'KO');
+  const fx = { mep: 1000, ccl: 1000 };
+  s.txs.push(tx({ pid: 'p2', date: '2025-01-01', kind: 'BUY', key: k, qty: 10, price: 50, ccy: 'CCL', fee: 1, fx }));
+  s.txs.push(tx({ pid: 'p2', date: '2025-02-01', kind: 'BUY', key: k, qty: 10, price: 70, ccy: 'CCL', fee: 1, fx }));
+  s.txs.push(tx({ pid: 'p2', date: '2025-03-01', kind: 'SELL', key: k, qty: 5, price: 80, ccy: 'CCL', fee: 1, fx }));
+  const { positions, events } = runLedger(s, {});
+  const pos = positions.get('p2|' + k);
+  assert.equal(pos.qty, 15);
+  // costo 1202 / 20 = 60.1 por acción; vendo 5: 400 - 1 - 300.5
+  close(events[2].realized.CCL, 98.5);
+  close(pos.basis.CCL, 1202 * 0.75);
+  close(pos.fees.CCL, 3);
+});
+
+test('opción vendida (corto): prima cobrada, recompra y vencimiento', () => {
+  const { s, add } = setup();
+  const opt = { underlying: 'SPY', right: 'P', strike: 500, expiry: '2025-06-20', multiplier: 100 };
+  const k = add('OPTION', 'SPY', { option: opt });
+  assert.equal(k, 'SPY 2025-06-20 P500');
+  const fx = { mep: 1000, ccl: 1000 };
+  s.txs.push(tx({ pid: 'p2', date: '2025-05-01', kind: 'SELL', key: k, qty: 2, price: 5, ccy: 'CCL', fee: 1.3, fx }));
+  let L = runLedger(s, {});
+  let pos = L.positions.get('p2|' + k);
+  assert.equal(pos.qty, -2);
+  close(pos.basis.CCL, -998.7);
+  // la opción cae a 2: ganancia no realizada = -2*2*100 - (-998.7) = 598.7
+  const rows = valuePositions(s, L.positions, { [k]: { price: 2, ccy: 'USD' } }, fx);
+  close(rows[0].pnl.CCL, 598.7);
+  // recompro 1 a 2, el otro vence
+  s.txs.push(tx({ pid: 'p2', date: '2025-06-01', kind: 'BUY', key: k, qty: 1, price: 2, ccy: 'CCL', fee: 0.65, fx }));
+  s.txs.push(tx({ pid: 'p2', date: '2025-06-20', kind: 'EXPIRE', key: k, qty: 1, price: 0, ccy: 'CCL', fx }));
+  L = runLedger(s, {});
+  pos = L.positions.get('p2|' + k);
+  assert.equal(pos.qty, 0);
+  close(pos.realized.CCL, 998.7 - 200.65);
+});
+
+test('una venta que cruza a corto divide cierre y apertura', () => {
+  const { s, add } = setup();
+  const k = add('OTHER', 'X');
+  const fx = { mep: 1, ccl: 1 };
+  s.txs.push(tx({ pid: 'p1', date: '2025-01-01', kind: 'BUY', key: k, qty: 1, price: 10, ccy: 'ARS', fx }));
+  s.txs.push(tx({ pid: 'p1', date: '2025-01-02', kind: 'SELL', key: k, qty: 3, price: 12, ccy: 'ARS', fx }));
+  const { positions, events } = runLedger(s, {});
+  const pos = positions.get('p1|' + k);
+  assert.equal(pos.qty, -2);
+  close(events[1].realized.ARS, 2);
+  close(pos.basis.ARS, -24);
+});
+
+test('bonos cotizan cada 100 VN; amortización devuelve capital', () => {
+  const { s, add } = setup();
+  const k = add('BOND', 'AL30');
+  const fx = { mep: 1000, ccl: 1100 };
+  s.txs.push(tx({ pid: 'p1', date: '2025-01-01', kind: 'BUY', key: k, qty: 1000, price: 60000, ccy: 'ARS', fx }));
+  s.txs.push(tx({ pid: 'p1', date: '2025-07-09', kind: 'INCOME', sub: 'AMORT', key: k, amount: 40, ccy: 'MEP', fx }));
+  s.txs.push(tx({ pid: 'p1', date: '2025-07-09', kind: 'INCOME', sub: 'COUPON', key: k, amount: 5, ccy: 'MEP', fx }));
+  const { positions } = runLedger(s, {});
+  const pos = positions.get('p1|' + k);
+  close(pos.basis.ARS, 600000 - 40000);
+  close(pos.income.MEP, 5);
+  const rows = valuePositions(s, positions, { [k]: { price: 65000, ccy: 'ARS' } }, fx);
+  close(rows[0].value.ARS, 650000);
+});
+
+test('oro: se compra por pieza, cotiza por onza fina', () => {
+  const { s, add } = setup();
+  const k = add('GOLD', 'Krugerrand', { gold: { weight: 33.93, unit: 'g', fineness: 0.9167 } });
+  const inst = s.instruments[k];
+  close(goldFineOz(inst), 1.0000, 1e-3);
+  close(quoteFactor(inst), goldFineOz(inst));
+  s.txs.push(tx({ pid: 'p2', date: '2025-01-01', kind: 'BUY', key: k, qty: 2, price: 2700, ccy: 'CCL', fx: { mep: 1, ccl: 1 } }));
+  const { positions } = runLedger(s, {});
+  const rows = valuePositions(s, positions, { [k]: { price: 3000, ccy: 'USD' } }, { mep: 1, ccl: 1 });
+  close(rows[0].value.CCL, 2 * 3000 * goldFineOz(inst));
+});
+
+test('vista combinada suma la misma especie de dos carteras', () => {
+  const { s, add } = setup();
+  const k = add('CRYPTO', 'BTC');
+  const fx = { mep: 1000, ccl: 1000 };
+  s.txs.push(tx({ pid: 'p1', date: '2025-01-01', kind: 'BUY', key: k, qty: 0.1, price: 50000, ccy: 'MEP', fx }));
+  s.txs.push(tx({ pid: 'p2', date: '2025-01-01', kind: 'BUY', key: k, qty: 0.2, price: 60000, ccy: 'CCL', fx }));
+  const { positions } = runLedger(s, {});
+  const g = mergeByInstrument(valuePositions(s, positions, { [k]: { price: 70000, ccy: 'USD' } }, fx));
+  assert.equal(g.length, 1);
+  close(g[0].qty, 0.3);
+  close(g[0].pnl.MEP, 0.3 * 70000 - 17000);
+});
+
+test('comisiones: cálculo e inferencia desde el boleto', () => {
+  const cfg = { pct: 0.5, min: 0, perUnit: 0, fixed: 0, marketPct: 0.08, ivaPct: 21 };
+  close(calcFee(cfg, 100000, 10), (500 + 80) * 1.21);
+  close(calcFee({ perUnit: 0.65, min: 1 }, 500, 3), 1 + 1.95);
+  const inf = inferFee('BUY', 100000, 100701.8);
+  close(inf.fee, 701.8); close(inf.pct, 0.7018);
+  close(inferFee('SELL', 1000, 990).fee, 10);
+});
+
+test('estimación de ratio CEDEAR', () => {
+  close(estimateRatio('AAPL', { AAPLC: 17.2 }, { AAPL: 344 }), 20);
+  assert.equal(estimateRatio('ZZZ', {}, {}), null);
+});
+
+test('reporte anual: compras, ventas, altas, bajas, realizado y no realizado', () => {
+  const { s, add } = setup();
+  const a = add('CEDEAR', 'AAPL');
+  const b = add('CEDEAR', 'KO');
+  const fx = { mep: 1000, ccl: 1000 };
+  s.txs.push(tx({ pid: 'p1', date: '2024-05-01', kind: 'BUY', key: a, qty: 10, price: 100, ccy: 'ARS', fx }));
+  s.txs.push(tx({ pid: 'p1', date: '2025-03-01', kind: 'SELL', key: a, qty: 10, price: 150, ccy: 'ARS', fx }));
+  s.txs.push(tx({ pid: 'p1', date: '2025-04-01', kind: 'BUY', key: b, qty: 5, price: 200, ccy: 'ARS', fx }));
+  s.txs.push(tx({ pid: 'p1', date: '2025-05-01', kind: 'INCOME', sub: 'DIV', key: b, amount: 30, ccy: 'ARS', fx }));
+  s.txs.push(tx({ pid: 'p1', date: '2026-01-05', kind: 'BUY', key: b, qty: 5, price: 300, ccy: 'ARS', fx }));
+  s.snapshots['2025-12-31'] = { fx, prices: { [b]: { price: 260, ccy: 'ARS' } } };
+  const r = buildReport(s, 2025, null, { fx: { mep: 2000, ccl: 2000 }, prices: {} });
+  assert.equal(r.buys.length, 1);
+  assert.equal(r.sells.length, 1);
+  assert.deepEqual(r.altas, [b]);
+  assert.deepEqual(r.bajas, [a]);
+  close(r.totals.realized.ARS, 500);
+  close(r.totals.income.ARS, 30);
+  close(r.totals.value.ARS, 1300);
+  close(r.totals.unrealized.ARS, 300);
+  assert.equal(r.basis.source, 'snapshot');
+});
+
+test('agenda: cupón por cada 100 VN según tenencia a la fecha', () => {
+  const { s, add } = setup();
+  const k = add('ON', 'YMCXO');
+  s.txs.push(tx({ pid: 'p1', date: '2025-01-01', kind: 'BUY', key: k, qty: 5000, price: 100, ccy: 'MEP', fx: { mep: 1, ccl: 1 } }));
+  s.flows.push({ id: 'f1', key: k, date: '2025-06-01', type: 'COUPON', perUnit: 4.5, ccy: 'MEP', status: 'pending' });
+  s.flows.push({ id: 'f2', key: k, date: '2024-06-01', type: 'COUPON', perUnit: 4.5, ccy: 'MEP', status: 'pending' });
+  const f = expandFlows(s, null);
+  close(f[1].amount, 225);
+  assert.equal(f[0].amount, 0);
+});
+
+test('el mismo ticker en distintos tipos son instrumentos distintos', () => {
+  assert.notEqual(instrumentKey('CEDEAR', 'NVDA'), instrumentKey('STOCK_US', 'nvda'));
+  assert.equal(instrumentKey('CEDEAR', ' aapl '), 'CEDEAR:AAPL');
+});

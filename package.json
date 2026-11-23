@@ -1,0 +1,22 @@
+{
+  "name": "investire",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tracker de portafolios 100% local: CEDEARs, acciones, bonos, ONs, letras, opciones, cripto, oro y efectivo en ARS, MEP y CCL a la vez",
+  "author": "Gatunox",
+  "license": "AGPL-3.0-or-later",
+  "homepage": "https://investire.gu2.dev",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Gatunox/investire.git"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "npx serve . -l 5180",
+    "build": "node build.js",
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.0"
+  }
+}
