@@ -83,6 +83,30 @@ export function today() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+// Paneles del Resumen y columnas de Posiciones que se pueden mostrar u ocultar
+export const PANELS = {
+  totales: 'Totales (ARS · MEP · CCL)',
+  composicion: 'Composición por tipo y cartera',
+  cobros: 'Próximos cobros y vencimientos',
+  pnl: 'Ganancia / pérdida por activo',
+};
+export const POS_COLUMNS = {
+  avg: 'Precio promedio', price: 'Precio actual', value: 'Valor (ARS · MEP · CCL)',
+  pnl: 'Ganancia / pérdida', bar: 'Barras', weight: 'Peso %',
+};
+
+export function defaultUI() {
+  return {
+    theme: 'dark',          // 'dark' | 'light' | 'system'
+    font: 'medium',         // 'small' | 'medium' | 'large'
+    density: 'comfortable', // 'comfortable' | 'compact'
+    width: 'normal',        // 'normal' | 'full'
+    cols: 2,                // columnas del Resumen debajo de los totales
+    panels: Object.keys(PANELS).map((id) => ({ id, on: true })),
+    columns: Object.fromEntries(Object.keys(POS_COLUMNS).map((k) => [k, true])),
+  };
+}
+
 export function emptyState() {
   return {
     version: 1,
@@ -92,6 +116,7 @@ export function emptyState() {
       fxSide: 'venta',       // 'venta' | 'compra' | 'medio'
       pnlBasis: 'MEP',       // moneda del gráfico de ganancias
       sources: { fx: true, ar: true, us: true, crypto: true, gold: true, fxHist: true },
+      ui: defaultUI(),
     },
     portfolios: [],
     instruments: {},

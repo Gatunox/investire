@@ -23,7 +23,7 @@ export function openModal({ title, body, onSave, saveLabel = 'Guardar', left = '
   dlg.innerHTML = `<form method="dialog" novalidate>
     <div class="m-head"><h2>${title}</h2><button type="button" class="ghost" data-close>✕</button></div>
     <div class="m-body">${body}</div>
-    <div class="m-foot"><span class="left">${left}</span><button type="button" data-close>Cancelar</button>${onSave ? `<button type="submit" class="primary">${saveLabel}</button>` : ''}</div>
+    <div class="m-foot"><span class="left">${left}</span><button type="button" data-close>${onSave ? 'Cancelar' : 'Cerrar'}</button>${onSave ? `<button type="submit" class="primary">${saveLabel}</button>` : ''}</div>
   </form>`;
   const form = dlg.querySelector('form');
   dlg.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => dlg.close()));

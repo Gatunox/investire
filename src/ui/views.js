@@ -1,5 +1,5 @@
 // Vistas: cada pestaña es una función que devuelve HTML a partir del estado.
-import { TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, goldFineOz, today, unitFactor } from '../core/model.js';
+import { TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor } from '../core/model.js';
 import { SOURCES, market } from '../core/quotes.js';
 import { TX_KINDS, sortTxs } from '../core/ledger.js';
 import { cedearRatio, estimateRatio } from '../core/valuation.js';
@@ -15,29 +15,48 @@ const app_fx = () => APP.fx();
 const TABS = [
   ['resumen', 'Resumen'], ['posiciones', 'Posiciones'], ['operaciones', 'Operaciones'],
   ['efectivo', 'Efectivo'], ['cobros', 'Cobros'], ['reporte', 'Reporte anual'],
-  ['cotizaciones', 'Cotizaciones'], ['ajustes', 'Carteras y ajustes'],
 ];
 
 const TYPE_COLOR = { CEDEAR: 1, STOCK_AR: 2, STOCK_US: 10, BOND: 4, ON: 9, LETRA: 6, CRYPTO: 5, GOLD: 3, OPTION: 7, OTHER: 8, CASH: 8 };
 const color = (i) => `var(--c${((i - 1) % 10) + 1})`;
 
+// Tipos que pueden pagar dividendos, cupones, amortizaciones o vencer
+const PAYING = new Set(['CEDEAR', 'STOCK_AR', 'STOCK_US', 'BOND', 'ON', 'LETRA', 'OPTION']);
+
+// Secciones que aplican a las carteras elegidas: primero la cartera, después
+// lo que tiene sentido mostrar para ella.
+function availableTabs(app, c) {
+  const s = app.state;
+  const all = !c.pids;
+  const pfs = s.portfolios.filter((p) => all || c.pids.has(p.id));
+  const show = {
+    efectivo: all || c.cash.length > 0 || pfs.some((p) => p.kind === 'bank' || p.kind === 'wallet'),
+    cobros: [...c.positions.values()].some((p) => Math.abs(p.qty) > 1e-9 && PAYING.has(s.instruments[p.key]?.type))
+      || expandFlows(s, c.pids).some((f) => f.parts.length),
+  };
+  return TABS.filter(([id]) => show[id] ?? true);
+}
+
 export function renderApp(app) {
   const s = app.state;
   const c = app.ctx();
+  const tabs = availableTabs(app, c);
+  if (!tabs.some(([id]) => id === app.view.tab)) app.view.tab = 'resumen';
   const tab = app.view.tab;
-  const body = !s.portfolios.length && !['ajustes', 'cotizaciones'].includes(tab) ? welcome() : (VIEWS[tab] || VIEWS.resumen)(app, c);
+  const body = !s.portfolios.length ? welcome() : (VIEWS[tab] || VIEWS.resumen)(app, c);
   return `
   <header class="top"><div class="wrap">
     <div class="top-row">
-      <span class="logo" data-act="theme" title="Cambiar tema claro/oscuro"><i></i>Investire</span>
+      <span class="logo" data-act="tab" data-tab="resumen"><i></i>Investire</span>
       ${fxBar(c.fx)}
       <span class="spacer"></span>
       ${quoteStatus(app)}
+      <button class="gear" data-act="settings-open" title="Configuración">⚙</button>
     </div>
-    <nav class="tabs">${TABS.map(([id, l]) => `<button class="${tab === id ? 'on' : ''}" data-act="tab" data-tab="${id}">${l}</button>`).join('')}</nav>
+    ${s.portfolios.length ? pfBar(app) : ''}
+    <nav class="tabs">${tabs.map(([id, l]) => `<button class="${tab === id ? 'on' : ''}" data-act="tab" data-tab="${id}">${l}</button>`).join('')}</nav>
   </div></header>
   <div class="wrap">
-    ${s.portfolios.length ? pfBar(app) : ''}
     <main>${body}</main>
     <footer class="foot">
       <span>Investire ${esc(VERSION)}</span>
@@ -45,7 +64,8 @@ export function renderApp(app) {
       <a href="https://github.com/Gatunox/investire" target="_blank" rel="noopener">Código fuente (AGPL-3.0)</a>
       <a href="https://gu2.dev" target="_blank" rel="noopener">gu2.dev</a>
     </footer>
-  </div>`;
+  </div>
+  ${app.view.settings ? renderSettings(app, c) : ''}`;
 }
 
 function fxBar(fx) {
@@ -63,7 +83,7 @@ function quoteStatus(app) {
   const modeTxt = mode === 'manual' ? 'Modo offline (precios a mano)' : mode === 'interval' ? `Cada ${s.settings.minutes} min` : 'Al abrir';
   return `<span class="qstatus" title="${esc(modeTxt)}">
     <span class="dot ${dot}"></span>
-    <span>${app.busy ? 'Actualizando…' : `Cotizaciones ${ago(q.ts)}`} · <a href="#" data-act="tab" data-tab="cotizaciones">${esc(modeTxt)}</a></span>
+    <span>${app.busy ? 'Actualizando…' : `Cotizaciones ${ago(q.ts)}`} · <a href="#" data-act="settings-open" data-sec="cotizaciones">${esc(modeTxt)}</a></span>
     <button class="ghost" data-act="refresh" ${app.busy ? 'disabled' : ''} title="Traer cotizaciones ahora">⟳</button>
   </span>`;
 }
@@ -155,35 +175,38 @@ function tabResumen(app, c) {
   for (const x of c.cash) byPf[x.item.pid] = (byPf[x.item.pid] || 0) + (x.value.MEP || 0);
   const pfItems = s.portfolios.map((p, i) => ({ label: p.name, v: byPf[p.id] || 0, color: color(i + 1) }));
 
-  const flows = expandFlows(s, c.pids).filter((f) => f.flow.status !== 'received' && f.flow.date >= today()).slice(0, 6);
+  const flows = expandFlows(s, c.pids).filter((f) => (!c.pids || f.parts.length) && f.flow.status !== 'received' && f.flow.date >= today()).slice(0, 6);
   const exp = optionExpiries(s, c.positions).slice(0, 4);
 
-  return `
-  ${banners(c)}
-  <div class="grid g3">${CCYS.map((k) => kpiCard(c, k)).join('')}</div>
-  <div class="grid g2" style="margin-top:14px">
-    <div class="card"><div class="card-head"><h2>Composición por tipo</h2></div>${stackBar(typeItems, c.totals.total.MEP)}
-      <h3>Por cartera</h3>${stackBar(pfItems, c.totals.total.MEP)}</div>
-    <div class="card"><div class="card-head"><h2>Próximos cobros y vencimientos</h2><span class="spacer"></span><a href="#" data-act="tab" data-tab="cobros">Ver agenda</a></div>
+  const P = {
+    totales: () => `<div class="grid g3 span-all">${CCYS.map((k) => kpiCard(c, k)).join('')}</div>`,
+    composicion: () => `<div class="card"><div class="card-head"><h2>Composición por tipo</h2></div>${stackBar(typeItems, c.totals.total.MEP)}
+      <h3>Por cartera</h3>${stackBar(pfItems, c.totals.total.MEP)}</div>`,
+    cobros: () => `<div class="card"><div class="card-head"><h2>Próximos cobros y vencimientos</h2><span class="spacer"></span><a href="#" data-act="tab" data-tab="cobros">Ver agenda</a></div>
       ${flows.length || exp.length ? `<ul class="list-plain">
         ${flows.map((f) => `<li><span class="muted" style="width:80px">${date(f.flow.date)}</span><b>${esc(label(f.inst))}</b><span class="muted">${FLOW_TYPES[f.flow.type]}</span><span class="spacer"></span><span class="num">${f.amount ? money(f.amount, f.flow.ccy) : '<span class="faint">sin tenencia</span>'}</span></li>`).join('')}
         ${exp.map((e) => `<li><span class="muted" style="width:80px">${date(e.date)}</span><b>${esc(label(e.inst))}</b><span class="muted">vence opción · ${qty(e.pos.qty)} contr.</span></li>`).join('')}
       </ul>` : '<p class="muted small">No hay cobros cargados. En la pestaña Cobros podés agendar dividendos, cupones de ONs y vencimientos de letras.</p>'}
-    </div>
-  </div>
-  <div class="card" style="margin-top:14px"><div class="card-head"><h2>Ganancia / pérdida por activo</h2><span class="spacer"></span>${basisSeg(app)}</div>
+    </div>`,
+    pnl: () => `<div class="card span-all"><div class="card-head"><h2>Ganancia / pérdida por activo</h2><span class="spacer"></span>${basisSeg(app)}</div>
     ${pnlChart(app, c)}
     <p class="faint small" style="margin-top:10px">El costo de cada compra se convierte con el tipo de cambio del día en que se hizo, así que la ganancia en dólares no es la misma que en pesos.</p>
-  </div>`;
+  </div>`,
+  };
+  const ui = s.settings.ui;
+  const hasCobros = availableTabs(app, c).some(([id]) => id === 'cobros');
+  const shown = ui.panels.filter((p) => p.on && P[p.id] && (p.id !== 'cobros' || hasCobros));
+  if (!shown.length) return `${banners(c)}<div class="card empty"><p>Todos los paneles del Resumen están ocultos.</p><button data-act="settings-open" data-sec="distribucion">Elegir paneles</button></div>`;
+  return `${banners(c)}<div class="grid ${ui.cols === 2 ? 'g2' : ''}">${shown.map((p) => P[p.id]()).join('')}</div>`;
 }
 
 function banners(c) {
   const out = [];
-  if (!c.fx) out.push(`<div class="note w" style="margin-bottom:14px">No hay tipo de cambio: no se pueden mostrar las tres monedas. <a href="#" data-act="tab" data-tab="cotizaciones">Actualizá las cotizaciones o cargá el MEP y CCL a mano</a>.</div>`);
+  if (!c.fx) out.push(`<div class="note w" style="margin-bottom:14px">No hay tipo de cambio: no se pueden mostrar las tres monedas. <a href="#" data-act="settings-open" data-sec="cotizaciones">Actualizá las cotizaciones o cargá el MEP y CCL a mano</a>.</div>`);
   const miss = c.totals.missing;
   if (miss.length) {
     const names = [...new Set(miss.map((r) => label(r.inst)))];
-    out.push(`<div class="note w" style="margin-bottom:14px">${names.length} activo${names.length > 1 ? 's' : ''} sin precio (no suman al total): ${names.slice(0, 8).map(esc).join(', ')}${names.length > 8 ? '…' : ''}. <a href="#" data-act="tab" data-tab="cotizaciones">Cargar precio</a></div>`);
+    out.push(`<div class="note w" style="margin-bottom:14px">${names.length} activo${names.length > 1 ? 's' : ''} sin precio (no suman al total): ${names.slice(0, 8).map(esc).join(', ')}${names.length > 8 ? '…' : ''}. <a href="#" data-act="settings-open" data-sec="cotizaciones">Cargar precio</a></div>`);
   }
   return out.join('');
 }
@@ -229,18 +252,29 @@ function pnlCell(pnl, p) {
   return `<td class="n stack3">${CCYS.map((k) => `<span class="${cls(pnl[k])}">${signed(pnl[k], k)} <span class="small">${pct(p[k], 1)}</span></span>`).join('')}</td>`;
 }
 
-function minibar(v, max) {
-  if (!Number.isFinite(v)) return '<td class="bar-cell"></td>';
-  const w = Math.min(50, (Math.abs(v) / (max || 1)) * 50);
-  return `<td class="bar-cell"><div class="minibar"><span class="${v >= 0 ? 'pos' : 'neg'}" style="width:${w}%"></span></div></td>`;
+function valueCell(v, small = '') {
+  if (!v) return '<td class="n faint">—</td>';
+  return `<td class="n stack3 ${small}">${CCYS.map((k) => `<span>${money(v[k], k)}</span>`).join('')}</td>`;
+}
+
+// una barra por moneda, a la altura de su línea en Ganancia / pérdida
+function bars3(p, max) {
+  if (!p) return '<td class="bar-cell"></td>';
+  return `<td class="bar-cell stack3">${CCYS.map((k) => {
+    const v = p[k];
+    const w = Number.isFinite(v) ? Math.min(50, (Math.abs(v) / (max || 1)) * 50) : 0;
+    return `<span title="${CCY_LABEL[k]}"><span class="minibar"><span class="${v >= 0 ? 'pos' : 'neg'}" style="width:${w}%"></span></span></span>`;
+  }).join('')}</td>`;
 }
 
 function tabPosiciones(app, c) {
   const s = app.state;
-  const b = app.view.pnlBasis || s.settings.pnlBasis;
   const combined = !c.pids || c.pids.size > 1;
   const split = app.view.split || !combined;
   const tf = app.view.typeFilter;
+  const col = s.settings.ui.columns;
+  const lead = 2 + (col.avg ? 1 : 0) + (col.price ? 1 : 0);
+  const ncols = lead + (col.value ? 1 : 0) + (col.pnl ? 1 : 0) + (col.bar ? 1 : 0) + (col.weight ? 1 : 0);
 
   // filas: agrupadas por instrumento o detalladas por cartera
   let items = split
@@ -248,29 +282,29 @@ function tabPosiciones(app, c) {
     : c.groups.map((g) => ({ inst: g.inst, pf: g.pfs[0], pfs: g.pfs, qty: g.qty, basis: g.basis, value: g.hasValue ? g.value : null, pnl: g.hasValue ? g.pnl : null, pct: g.pct, quote: g.quote, key: g.inst.key }));
   if (tf) items = items.filter((x) => x.inst.type === tf);
   const total = c.totals.invested.MEP || 1;
-  const maxPct = Math.max(1, ...items.map((x) => Math.abs(x.pct?.[b] || 0)));
+  const maxPct = Math.max(1, ...items.flatMap((x) => CCYS.map((k) => Math.abs(x.pct?.[k] || 0))));
 
   const types = Object.keys(TYPES).filter((t) => items.some((x) => x.inst.type === t));
   const sections = types.map((t) => {
     const list = items.filter((x) => x.inst.type === t).sort((a, z) => (z.value?.MEP || 0) - (a.value?.MEP || 0));
     const sub = list.reduce((a, x) => (x.value ? { v: add(a.v, x.value), p: add(a.p, x.pnl), c: add(a.c, x.basis) } : a), { v: { ...ZERO }, p: { ...ZERO }, c: { ...ZERO } });
     const subPct = Object.fromEntries(CCYS.map((k) => [k, sub.c[k] ? (sub.p[k] / Math.abs(sub.c[k])) * 100 : null]));
-    return `<tr><td colspan="11" style="padding-top:14px"><b>${TYPES[t].label}</b> <span class="muted small">${list.length}</span></td></tr>
+    return `<tr><td colspan="${ncols}" style="padding-top:14px"><b>${TYPES[t].label}</b> <span class="muted small">${list.length}</span></td></tr>
       ${list.map((x) => {
         const nccy = nativeCcy(x.inst, x.pf, x.quote);
         const avg = x.qty ? x.basis[nccy] / x.qty / unitFactor(x.inst) : 0;
         return `<tr class="click" data-act="inst-open" data-key="${esc(x.inst.key)}">
           <td class="sym-cell"><b>${esc(label(x.inst))}</b>${x.inst.name && x.inst.type !== 'GOLD' ? `<span class="sub">${esc(x.inst.name)}</span>` : ''}${combined ? `<span class="sub">${x.pfs.map((p) => esc(p?.name)).join(' · ')}</span>` : ''}</td>
           ${qtyCell(x.inst, x.qty)}
-          <td class="n">${money(avg, nccy)}${TYPES[x.inst.type].basis === 100 ? ' c/100' : ''}</td>
-          ${priceCell(x.inst, x.quote, x.pf)}
-          ${CCYS.map((k) => `<td class="n">${x.value ? money(x.value[k], k) : '—'}</td>`).join('')}
-          ${pnlCell(x.pnl, x.pct || {})}
-          ${minibar(x.pct?.[b], maxPct)}
-          <td class="n">${x.value ? num((x.value.MEP / total) * 100, 1) + '%' : ''}</td>
+          ${col.avg ? `<td class="n">${money(avg, nccy)}${TYPES[x.inst.type].basis === 100 ? ' c/100' : ''}</td>` : ''}
+          ${col.price ? priceCell(x.inst, x.quote, x.pf) : ''}
+          ${col.value ? valueCell(x.value) : ''}
+          ${col.pnl ? pnlCell(x.pnl, x.pct || {}) : ''}
+          ${col.bar ? bars3(x.pnl && x.pct, maxPct) : ''}
+          ${col.weight ? `<td class="n">${x.value ? num((x.value.MEP / total) * 100, 1) + '%' : ''}</td>` : ''}
         </tr>`;
       }).join('')}
-      <tr class="muted"><td colspan="4" class="small">Subtotal ${TYPES[t].label}</td>${CCYS.map((k) => `<td class="n small">${money(sub.v[k], k)}</td>`).join('')}${pnlCell(sub.p, subPct)}<td></td><td class="n small">${num((sub.v.MEP / total) * 100, 1)}%</td></tr>`;
+      <tr class="muted"><td colspan="${lead}" class="small">Subtotal ${TYPES[t].label}</td>${col.value ? valueCell(sub.v, 'small') : ''}${col.pnl ? pnlCell(sub.p, subPct) : ''}${col.bar ? '<td></td>' : ''}${col.weight ? `<td class="n small">${num((sub.v.MEP / total) * 100, 1)}%</td>` : ''}</tr>`;
   }).join('');
 
   const t = c.totals;
@@ -281,15 +315,15 @@ function tabPosiciones(app, c) {
       <span class="spacer"></span>
       <select data-change="type-filter" style="width:auto"><option value="">Todos los tipos</option>${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${tf === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
       ${combined ? `<label class="chk small"><input type="checkbox" data-change="split" ${app.view.split ? 'checked' : ''}> Detallar por cartera</label>` : ''}
-      <span class="small muted">Barra:</span>${basisSeg(app)}
+      <button class="ghost" data-act="settings-open" data-sec="distribucion" title="Elegir columnas">Columnas</button>
       <button class="primary" data-act="tx-new">+ Agregar</button>
     </div>
     ${items.length ? `<div class="tbl-wrap"><table>
-      <thead><tr><th>Activo</th><th class="n">Cantidad</th><th class="n">Precio prom.</th><th class="n">Precio</th>
-        <th class="n ccy-h">Valor ARS</th><th class="n ccy-h">Valor MEP</th><th class="n ccy-h">Valor CCL</th>
-        <th class="n">Ganancia / pérdida</th><th></th><th class="n">Peso</th></tr></thead>
+      <thead><tr><th>Activo</th><th class="n">Cantidad</th>${col.avg ? '<th class="n">Precio prom.</th>' : ''}${col.price ? '<th class="n">Precio</th>' : ''}
+        ${col.value ? '<th class="n">Valor</th>' : ''}
+        ${col.pnl ? '<th class="n">Ganancia / pérdida</th>' : ''}${col.bar ? '<th></th>' : ''}${col.weight ? '<th class="n">Peso</th>' : ''}</tr></thead>
       <tbody>${sections}</tbody>
-      <tfoot><tr><td colspan="4">Total inversiones</td>${CCYS.map((k) => `<td class="n">${money(t.invested[k], k)}</td>`).join('')}${pnlCell(t.pnl, tPct)}<td></td><td></td></tr></tfoot>
+      <tfoot><tr><td colspan="${lead}">Total inversiones</td>${col.value ? valueCell(t.invested) : ''}${col.pnl ? pnlCell(t.pnl, tPct) : ''}${col.bar ? '<td></td>' : ''}${col.weight ? '<td></td>' : ''}</tr></tfoot>
     </table></div>` : '<p class="muted">No hay posiciones abiertas.</p>'}
   </div>`;
 }
@@ -355,7 +389,7 @@ function tabEfectivo(app, c) {
 // ── Cobros ────────────────────────────────────────────────────────────────
 function tabCobros(app, c) {
   const s = app.state;
-  const flows = expandFlows(s, c.pids);
+  const flows = expandFlows(s, c.pids).filter((f) => !c.pids || f.parts.length);
   const t = today();
   const pending = flows.filter((f) => f.flow.status !== 'received');
   const done = flows.filter((f) => f.flow.status === 'received').reverse();
@@ -466,10 +500,14 @@ function tabReporte(app, c) {
   </div>`;
 }
 
-// ── Cotizaciones ──────────────────────────────────────────────────────────
-function tabCotizaciones(app, c) {
+// ── Configuración (panel lateral ⚙, como ddl-parser) ─────────────────────
+const sseg = (k, cur, opts) => `<span class="seg">${opts.map(([v, l]) => `<button class="${String(cur) === String(v) ? 'on' : ''}" data-act="ui-set" data-k="${k}" data-v="${v}">${l}</button>`).join('')}</span>`;
+const srow = (lbl, ctl, hint = '') => `<div class="s-row"><span class="s-lbl">${lbl}${hint ? `<small>${hint}</small>` : ''}</span>${ctl}</div>`;
+
+function renderSettings(app, c) {
   const s = app.state;
   const st = s.settings;
+  const ui = st.ui;
   const fx = s.quotes.fx || {};
   const logBy = Object.fromEntries((s.quotes.log || []).map((l) => [l.src, l]));
   const srcLog = (src) => {
@@ -478,92 +516,107 @@ function tabCotizaciones(app, c) {
     if (!l) return '';
     return l.ok ? `<span class="badge pos">OK · ${l.n}</span>` : `<span class="badge neg" title="${esc(l.err)}">error</span>`;
   };
-  const insts = Object.values(s.instruments).sort((a, b) => (a.type + a.key < b.type + b.key ? -1 : 1));
-  return `<div class="grid g2">
-    <div class="card">
-      <h2>Actualización</h2>
-      <div style="display:grid;gap:8px;margin:10px 0">
-        <label class="chk"><input type="radio" name="refresh" value="start" data-change="refresh-mode" ${st.refresh === 'start' ? 'checked' : ''}> Una vez al abrir la página</label>
-        <label class="chk"><input type="radio" name="refresh" value="interval" data-change="refresh-mode" ${st.refresh === 'interval' ? 'checked' : ''}> Al abrir y cada <input type="number" min="1" value="${st.minutes}" data-change="refresh-minutes" style="width:70px"> minutos</label>
-        <label class="chk"><input type="radio" name="refresh" value="manual" data-change="refresh-mode" ${st.refresh === 'manual' ? 'checked' : ''}> <span><b>100% offline</b>: nunca se conecta; cargo los precios a mano (el botón ⟳ igual trae precios si lo apreto)</span></label>
-      </div>
-      <label class="f" style="max-width:260px">Cotización del dólar a usar
-        <select data-change="fx-side"><option value="venta" ${st.fxSide === 'venta' ? 'selected' : ''}>Venta</option><option value="compra" ${st.fxSide === 'compra' ? 'selected' : ''}>Compra</option><option value="medio" ${st.fxSide === 'medio' ? 'selected' : ''}>Promedio compra/venta</option></select></label>
-      <div class="toolbar" style="margin-top:12px"><button class="primary" data-act="refresh" ${app.busy ? 'disabled' : ''}>⟳ Actualizar ahora</button><span class="small muted">Última: ${s.quotes.ts ? new Date(s.quotes.ts).toLocaleString('es-AR') : 'nunca'}</span></div>
-      <h3>Tipo de cambio</h3>
-      <div class="form">
-        <label class="f">Dólar MEP<input class="n" id="fx-mep" value="${fx.mep ? num(fx.mep, 2) : ''}" inputmode="decimal" data-change="fx-manual" data-k="mep"></label>
-        <label class="f">Dólar CCL<input class="n" id="fx-ccl" value="${fx.ccl ? num(fx.ccl, 2) : ''}" inputmode="decimal" data-change="fx-manual" data-k="ccl"></label>
-        <label class="f">Oficial<input class="n" value="${fx.oficial ? num(fx.oficial, 2) : ''}" inputmode="decimal" data-change="fx-manual" data-k="oficial"></label>
-        <label class="f">Blue<input class="n" value="${fx.blue ? num(fx.blue, 2) : ''}" inputmode="decimal" data-change="fx-manual" data-k="blue"></label>
-      </div>
-      <p class="small faint" style="margin-top:6px">Fuente: ${esc(fx.src || '—')} ${fx.ts ? '· ' + new Date(fx.ts).toLocaleString('es-AR') : ''}</p>
+  const fxIn = (k, l) => `<label class="f">${l}<input class="n" value="${fx[k] ? num(fx[k], 2) : ''}" inputmode="decimal" data-change="fx-manual" data-k="${k}"></label>`;
+
+  return `<div class="drawer" role="dialog" aria-modal="true" aria-label="Configuración">
+  <div class="drawer-scrim" data-act="settings-close"></div>
+  <div class="drawer-panel">
+    <div class="drawer-head"><h2>⚙ Configuración</h2><button class="ghost" data-act="settings-close" title="Cerrar (Esc)">✕</button></div>
+    <div class="drawer-body">
+
+      <section class="s-sec" id="sec-apariencia">
+        <div class="s-title">Apariencia</div>
+        ${srow('Tema', sseg('theme', ui.theme, [['dark', 'Oscuro'], ['light', 'Claro'], ['system', 'Sistema']]))}
+        ${srow('Tamaño de letra', sseg('font', ui.font, [['small', 'Chica'], ['medium', 'Mediana'], ['large', 'Grande']]))}
+        ${srow('Densidad', sseg('density', ui.density, [['comfortable', 'Cómoda'], ['compact', 'Compacta']]), 'Compacta: más filas por pantalla')}
+      </section>
+
+      <section class="s-sec" id="sec-distribucion">
+        <div class="s-title">Distribución</div>
+        ${srow('Ancho de página', sseg('width', ui.width, [['normal', 'Centrado'], ['full', 'Completo']]))}
+        ${srow('Columnas del Resumen', sseg('cols', ui.cols, [[1, '1'], [2, '2']]), 'Paneles debajo de los totales')}
+        <div class="s-col"><div class="s-lbl small" style="margin-bottom:6px">Paneles del Resumen <span class="faint">— mostrar, ocultar y ordenar</span></div>
+          <ul class="s-list">${ui.panels.map((p, i) => `<li class="${p.on ? '' : 'off'}">
+            <input type="checkbox" data-change="panel-toggle" data-id="${p.id}" ${p.on ? 'checked' : ''} aria-label="Mostrar ${esc(PANELS[p.id])}">
+            <span class="grow">${esc(PANELS[p.id])}</span>
+            <button class="ghost" data-act="panel-move" data-id="${p.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''} title="Subir">↑</button>
+            <button class="ghost" data-act="panel-move" data-id="${p.id}" data-dir="1" ${i === ui.panels.length - 1 ? 'disabled' : ''} title="Bajar">↓</button>
+          </li>`).join('')}</ul></div>
+        <div class="s-col"><div class="s-lbl small" style="margin-bottom:6px">Columnas de Posiciones</div>
+          <div class="s-chk-grid">${Object.entries(POS_COLUMNS).map(([k, l]) => `<label class="chk"><input type="checkbox" data-change="col-toggle" data-k="${k}" ${ui.columns[k] ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div></div>
+        ${srow('Restablecer', '<button data-act="ui-reset">↺ Apariencia y distribución</button>')}
+      </section>
+
+      <section class="s-sec" id="sec-cotizaciones">
+        <div class="s-title">Cotizaciones</div>
+        <div class="s-col" style="display:grid;gap:8px">
+          <label class="chk"><input type="radio" name="refresh" value="start" data-change="refresh-mode" ${st.refresh === 'start' ? 'checked' : ''}> Una vez al abrir la página</label>
+          <label class="chk"><input type="radio" name="refresh" value="interval" data-change="refresh-mode" ${st.refresh === 'interval' ? 'checked' : ''}> Al abrir y cada <input type="number" min="1" value="${st.minutes}" data-change="refresh-minutes" style="width:64px"> minutos</label>
+          <label class="chk"><input type="radio" name="refresh" value="manual" data-change="refresh-mode" ${st.refresh === 'manual' ? 'checked' : ''}> <span><b>100% offline</b>: nunca se conecta, los precios se cargan a mano</span></label>
+        </div>
+        ${srow('Dólar a usar', `<select data-change="fx-side" style="width:auto"><option value="venta" ${st.fxSide === 'venta' ? 'selected' : ''}>Venta</option><option value="compra" ${st.fxSide === 'compra' ? 'selected' : ''}>Compra</option><option value="medio" ${st.fxSide === 'medio' ? 'selected' : ''}>Promedio</option></select>`)}
+        ${srow('Actualizar', `<button class="primary" data-act="refresh" ${app.busy ? 'disabled' : ''}>⟳ Ahora</button>`, `Última: ${s.quotes.ts ? new Date(s.quotes.ts).toLocaleString('es-AR') : 'nunca'}`)}
+        <div class="s-col"><div class="s-lbl small" style="margin-bottom:6px">Tipo de cambio <span class="faint">— ${esc(fx.src || 'sin datos')}${fx.ts ? ' · ' + ago(fx.ts) : ''}</span></div>
+          <div class="form">${fxIn('mep', 'MEP')}${fxIn('ccl', 'CCL')}${fxIn('oficial', 'Oficial')}${fxIn('blue', 'Blue')}</div></div>
+        ${srow('Precios por instrumento', '<button data-act="prices-open">Ver / cargar a mano…</button>', 'Para opciones, activos sin cotización o modo offline')}
+        <div class="s-col"><div class="s-lbl small" style="margin-bottom:4px">Fuentes <span class="faint">— sólo se piden listas públicas, nunca se envían tus datos</span></div>
+          ${SOURCES.map((src) => `<div class="src-row">
+            <input type="checkbox" data-change="src-toggle" data-id="${src.id}" ${st.sources[src.id] ? 'checked' : ''} aria-label="Usar ${esc(src.name)}">
+            <div class="small"><b>${esc(src.name)}</b> — ${esc(src.gives)}<br>${src.urls.map((u) => `<code>${esc(u)}</code>`).join(' ')}</div>
+            <div>${srcLog(src)}</div></div>`).join('')}
+        </div>
+      </section>
+
+      <section class="s-sec" id="sec-carteras">
+        <div class="s-title">Carteras</div>
+        ${s.portfolios.length ? `<ul class="s-list">${s.portfolios.map((p, i) => {
+          const eff = effectiveFeePct(s.txs.filter((t) => t.pid === p.id), s.instruments, unitFactor);
+          return `<li><span class="sw" style="width:9px;height:9px;border-radius:50%;background:${color(i + 1)}"></span>
+            <span class="grow"><b>${esc(p.name)}</b><span class="faint small"> · ${p.country === 'EXT' ? 'Exterior' : 'Argentina'} · ${CCY_LABEL[p.usd]}${eff ? ` · comisión efectiva ${num(eff.pct, 3)}%` : ''}</span></span>
+            <button class="ghost" data-act="pf-edit" data-id="${p.id}" title="Editar cartera y comisiones">✎</button></li>`;
+        }).join('')}</ul>` : '<p class="faint small">No hay carteras.</p>'}
+        ${srow('', '<button data-act="pf-new">+ Nueva cartera</button>')}
+      </section>
+
+      <section class="s-sec" id="sec-datos">
+        <div class="s-title">Datos locales</div>
+        <p class="small muted">Todo vive sólo en este navegador. Si borrás los datos del sitio o cambiás de equipo, se pierden: bajá un respaldo seguido (no está cifrado, guardalo en un lugar seguro).</p>
+        ${srow('Respaldo', '<span class="toolbar"><button data-act="export">Descargar .json</button><button data-act="import">Restaurar</button></span>')}
+        ${srow('Borrar', '<button class="danger" data-act="reset">⚠ Borrar todos los datos</button>')}
+      </section>
+
+      <section class="s-sec" id="sec-privacidad">
+        <div class="s-title">Privacidad</div>
+        <ul class="list-plain txt small">
+          <li>Sin cuentas, sin servidor, sin analítica ni cookies de terceros.</li>
+          <li>La política de seguridad de la página sólo permite conectarse a las fuentes de cotización de arriba.</li>
+          <li>En modo 100% offline no se hace ninguna conexión.</li>
+          <li>Código abierto: <a href="https://github.com/Gatunox/investire" target="_blank" rel="noopener">github.com/Gatunox/investire</a></li>
+        </ul>
+      </section>
     </div>
-    <div class="card">
-      <h2>De dónde salen los precios</h2>
-      <p class="small muted">La app sólo <b>pide</b> listas públicas de precios: nunca envía tus tenencias ni datos. Además, la política de seguridad de la página bloquea cualquier conexión a otro sitio. Podés apagar cada fuente.</p>
-      ${SOURCES.map((src) => `<div class="src-row">
-        <input type="checkbox" data-change="src-toggle" data-id="${src.id}" ${st.sources[src.id] ? 'checked' : ''} title="Usar esta fuente">
-        <div><b>${esc(src.name)}</b> — ${esc(src.gives)}<br>${src.urls.map((u) => `<code>${esc(u)}</code>`).join(' ')}</div>
-        <div>${srcLog(src)}</div></div>`).join('')}
-      <p class="small faint" style="margin-top:8px">Opciones: no hay fuente gratuita; cargá la prima a mano.</p>
-    </div>
-  </div>
-  <div class="card">
-    <div class="card-head"><h2>Precios por instrumento</h2><span class="spacer"></span><span class="small muted">Editá un precio para cargarlo a mano. "Fijar" evita que una actualización lo pise.</span></div>
-    ${insts.length ? `<div class="tbl-wrap"><table><thead><tr><th>Instrumento</th><th>Tipo</th><th class="n">Precio</th><th>Moneda</th><th>Fuente</th><th>Hora</th><th>Fijar</th></tr></thead><tbody>
-      ${insts.map((i) => {
-        const q = s.quotes.prices[i.key];
-        const def = TYPES[i.type].quote;
-        return `<tr><td><b>${esc(label(i))}</b>${i.type === 'GOLD' ? `<span class="sub">por onza troy fina</span>` : TYPES[i.type].basis === 100 ? '<span class="sub">cada 100 VN</span>' : ''}</td><td class="small muted">${TYPES[i.type].label}</td>
-          <td class="n"><input class="n" style="width:130px" inputmode="decimal" value="${q ? num(q.price, q.price < 10 ? 4 : 2) : ''}" data-change="price-manual" data-key="${esc(i.key)}"></td>
-          <td><select style="width:auto" data-change="price-ccy" data-key="${esc(i.key)}">${['ARS', 'USD', 'MEP', 'CCL'].map((k) => `<option value="${k}" ${(q?.ccy || def) === k ? 'selected' : ''}>${k === 'USD' ? 'USD (de la cartera)' : CCY_LABEL[k]}</option>`).join('')}</select></td>
-          <td class="small">${esc(q?.src || '—')}</td><td class="small muted">${q?.ts ? ago(q.ts) : ''}</td>
-          <td><input type="checkbox" data-change="price-pin" data-key="${esc(i.key)}" ${i.pinManual ? 'checked' : ''}></td></tr>`;
-      }).join('')}</tbody></table></div>` : '<p class="faint">Todavía no hay instrumentos.</p>'}
-  </div>`;
+  </div></div>`;
 }
 
-// ── Carteras y ajustes ────────────────────────────────────────────────────
-function tabAjustes(app) {
+// Tabla de precios (se abre como diálogo desde Configuración)
+export function pricesTable(app) {
   const s = app.state;
-  return `<div class="card">
-    <div class="card-head"><h2>Carteras</h2><span class="spacer"></span><button class="primary" data-act="pf-new">+ Nueva cartera</button></div>
-    ${s.portfolios.length ? `<div class="tbl-wrap"><table><thead><tr><th>Nombre</th><th>Tipo</th><th>Plaza</th><th>Dólares</th><th>Comisión configurada</th><th>Comisión efectiva</th><th></th></tr></thead><tbody>
-      ${s.portfolios.map((p) => {
-        const f = p.fees || {};
-        const eff = effectiveFeePct(s.txs.filter((t) => t.pid === p.id), s.instruments, unitFactor);
-        const parts = [f.pct ? `${num(f.pct, 3)}%` : '', f.min ? `mín ${num(f.min, 2)}` : '', f.perUnit ? `${num(f.perUnit, 2)} x unidad` : '', f.fixed ? `${num(f.fixed, 2)} fijo` : '', f.marketPct ? `der. merc. ${num(f.marketPct, 3)}%` : '', f.ivaPct ? `+IVA ${num(f.ivaPct, 0)}%` : ''].filter(Boolean);
-        return `<tr class="click" data-act="pf-edit" data-id="${p.id}"><td><b>${esc(p.name)}</b></td><td>${PORTFOLIO_KINDS[p.kind] || ''}</td><td>${p.country === 'EXT' ? 'Exterior' : 'Argentina'}</td><td>${CCY_LABEL[p.usd]}</td>
-          <td class="small">${parts.join(' · ') || '<span class="faint">sin comisión</span>'}</td>
-          <td class="small">${eff ? `${num(eff.pct, 3)}% <span class="faint">(${eff.n} op.)</span>` : '<span class="faint">—</span>'}</td>
-          <td><button class="ghost" data-act="pf-edit" data-id="${p.id}">✎</button></td></tr>`;
-      }).join('')}</tbody></table></div>` : '<p class="faint">No hay carteras.</p>'}
-  </div>
-  <div class="grid g2">
-    <div class="card">
-      <h2>Respaldo</h2>
-      <p class="small muted">Tus datos viven sólo en este navegador. Si borrás los datos del sitio o cambiás de computadora, los perdés: bajá un respaldo seguido. El archivo no está cifrado; guardalo en un lugar seguro.</p>
-      <div class="toolbar" style="margin-top:10px"><button class="primary" data-act="export">Descargar respaldo (.json)</button><button data-act="import">Restaurar respaldo</button></div>
-      <h3>Borrar</h3>
-      <div class="toolbar"><button class="danger" data-act="reset">Borrar todos los datos</button></div>
-    </div>
-    <div class="card">
-      <h2>Privacidad</h2>
-      <ul class="list-plain txt small">
-        <li>Sin cuentas, sin servidor, sin analítica ni cookies de terceros.</li>
-        <li>Datos en <code>localStorage</code> de este navegador, en este dispositivo.</li>
-        <li>Las únicas conexiones son a las fuentes de cotización (pestaña Cotizaciones), y la política de seguridad de la página impide conectarse a cualquier otro sitio.</li>
-        <li>En modo 100% offline no hace ninguna conexión.</li>
-        <li>El código es abierto: <a href="https://github.com/Gatunox/investire" target="_blank" rel="noopener">github.com/Gatunox/investire</a>.</li>
-      </ul>
-      <h3>Apariencia</h3>
-      <div class="toolbar"><button data-act="theme">Cambiar tema claro/oscuro</button></div>
-    </div>
-  </div>`;
+  const insts = Object.values(s.instruments).sort((a, b) => (a.type + a.key < b.type + b.key ? -1 : 1));
+  if (!insts.length) return '<p class="faint">Todavía no hay instrumentos.</p>';
+  return `<p class="small muted" style="margin-bottom:10px">Editá un precio para cargarlo a mano. "Fijar" evita que una actualización lo pise. La moneda elegida queda para las próximas actualizaciones.</p>
+  <div class="tbl-wrap"><table><thead><tr><th>Instrumento</th><th>Tipo</th><th class="n">Precio</th><th>Moneda</th><th>Fuente</th><th>Fijar</th></tr></thead><tbody>
+    ${insts.map((i) => {
+      const q = s.quotes.prices[i.key];
+      const def = i.quoteCcy || TYPES[i.type].quote;
+      return `<tr><td><b>${esc(label(i))}</b>${i.type === 'GOLD' ? '<span class="sub">por onza troy fina</span>' : TYPES[i.type].basis === 100 ? '<span class="sub">cada 100 VN</span>' : ''}</td><td class="small muted">${TYPES[i.type].label}</td>
+        <td class="n"><input class="n" style="width:120px" inputmode="decimal" value="${q ? num(q.price, q.price < 10 ? 4 : 2) : ''}" data-change="price-manual" data-key="${esc(i.key)}"></td>
+        <td><select style="width:auto" data-change="price-ccy" data-key="${esc(i.key)}">${['ARS', 'USD', 'MEP', 'CCL'].map((k) => `<option value="${k}" ${(q?.ccy || def) === k ? 'selected' : ''}>${k === 'USD' ? 'USD (de la cartera)' : CCY_LABEL[k]}</option>`).join('')}</select></td>
+        <td class="small">${esc(q?.src || '—')}${q?.ts ? `<span class="sub">${ago(q.ts)}</span>` : ''}</td>
+        <td><input type="checkbox" data-change="price-pin" data-key="${esc(i.key)}" ${i.pinManual ? 'checked' : ''} aria-label="Fijar precio"></td></tr>`;
+    }).join('')}</tbody></table></div>`;
 }
 
 const VIEWS = {
   resumen: tabResumen, posiciones: tabPosiciones, operaciones: tabOperaciones, efectivo: tabEfectivo,
-  cobros: tabCobros, reporte: tabReporte, cotizaciones: tabCotizaciones, ajustes: tabAjustes,
+  cobros: tabCobros, reporte: tabReporte,
 };

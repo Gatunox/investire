@@ -11,7 +11,7 @@ export const VERSION = typeof __VERSION__ !== 'undefined' ? __VERSION__ : 'dev';
 
 export const app = {
   state: load(),
-  view: { tab: 'resumen', pnlBasis: null, split: false, typeFilter: '', txFilter: '', reportYear: null },
+  view: { settings: false, tab: 'resumen', pnlBasis: null, split: false, typeFilter: '', txFilter: '', reportYear: null },
   busy: false,
   lastLog: null,
   timer: null,
@@ -24,10 +24,14 @@ export const app = {
   render() {
     const root = document.getElementById('app');
     const scroll = window.scrollY;
+    const drawerScroll = root.querySelector('.drawer-body')?.scrollTop || 0;
     const focusId = document.activeElement?.id;
+    applyUI();
     root.innerHTML = renderApp(this);
     if (focusId) document.getElementById(focusId)?.focus();
     window.scrollTo(0, scroll);
+    const db = root.querySelector('.drawer-body');
+    if (db) db.scrollTop = drawerScroll;
   },
 
   pids() {
@@ -62,6 +66,24 @@ export const app = {
     };
   },
 };
+
+// Apariencia: tema, letra, densidad y ancho se aplican como atributos de <html>
+let themeOverride = new URLSearchParams(location.search).get('theme'); // link desde gu2.dev
+const darkMQ = window.matchMedia('(prefers-color-scheme: dark)');
+darkMQ.addEventListener?.('change', () => app.state.settings.ui.theme === 'system' && applyUI());
+
+export function applyUI() {
+  const ui = app.state.settings.ui;
+  const h = document.documentElement;
+  let theme = themeOverride || ui.theme;
+  if (theme === 'system') theme = darkMQ.matches ? 'dark' : 'light';
+  h.setAttribute('data-theme', theme === 'light' ? 'light' : 'dark');
+  h.setAttribute('data-font', ui.font);
+  h.setAttribute('data-density', ui.density);
+  h.setAttribute('data-width', ui.width);
+}
+
+export function clearThemeOverride() { themeOverride = null; }
 
 export function toast(msg, ms = 2600) {
   const t = document.getElementById('toast');
@@ -120,12 +142,15 @@ function dispatch(e, attr) {
 
 document.addEventListener('click', (e) => dispatch(e, 'data-act'));
 document.addEventListener('change', (e) => dispatch(e, 'data-change'));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && app.view.settings && !document.getElementById('modal').open) {
+    app.view.settings = false;
+    app.render();
+  }
+});
 
 // ── arranque ─────────────────────────────────────────────────────────────
 function boot() {
-  const qp = new URLSearchParams(location.search).get('theme');
-  const theme = qp || localStorage.getItem('investire:theme') || 'dark';
-  document.documentElement.setAttribute('data-theme', theme);
   app.render();
   if (app.state.settings.refresh !== 'manual') refreshQuotes();
   schedule();

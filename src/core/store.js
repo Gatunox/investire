@@ -23,6 +23,14 @@ export function migrate(s) {
   const out = { ...base, ...s };
   out.settings = { ...base.settings, ...(s.settings || {}) };
   out.settings.sources = { ...base.settings.sources, ...(s.settings?.sources || {}) };
+  const ui = { ...base.settings.ui, ...(s.settings?.ui || {}) };
+  const savedCols = s.settings?.ui?.columns || {};
+  ui.columns = Object.fromEntries(Object.entries(base.settings.ui.columns).map(([k, v]) => [k, savedCols[k] ?? v]));
+  // paneles nuevos que no estaban en lo guardado van al final
+  const known = new Set(ui.panels.map((p) => p.id));
+  ui.panels = ui.panels.filter((p) => base.settings.ui.panels.some((b) => b.id === p.id))
+    .concat(base.settings.ui.panels.filter((p) => !known.has(p.id)));
+  out.settings.ui = ui;
   out.quotes = { ...base.quotes, ...(s.quotes || {}) };
   return out;
 }

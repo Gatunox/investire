@@ -1,12 +1,12 @@
 // Acciones de la UI (data-act para clicks, data-change para cambios).
-import { app, toast, refreshQuotes, schedule } from '../main.js';
-import { emptyState, uid, today, instrumentKey, TYPES, CCY_LABEL, CCYS, FLOW_TYPES } from '../core/model.js';
+import { app, toast, refreshQuotes, schedule, clearThemeOverride } from '../main.js';
+import { emptyState, uid, today, instrumentKey, defaultUI, TYPES, CCY_LABEL, CCYS, FLOW_TYPES } from '../core/model.js';
 import { exportJSON, importJSON } from '../core/store.js';
 import { buildReport } from '../core/report.js';
 import { sortTxs, TX_KINDS } from '../core/ledger.js';
 import { parse } from './fmt.js';
-import { txForm, instForm, pfForm, cashForm, flowForm, receiveForm, yearEndForm } from './forms.js';
-import { label, defaultReportYear } from './views.js';
+import { txForm, instForm, pfForm, cashForm, flowForm, receiveForm, yearEndForm, openModal } from './forms.js';
+import { label, defaultReportYear, pricesTable } from './views.js';
 
 function download(name, text, type) {
   const url = URL.createObjectURL(new Blob([text], { type }));
@@ -26,11 +26,36 @@ const csv = (rows) => '﻿' + rows.map((r) => r.map(csvCell).join(';')).join('\n
 export const actions = {
   tab(el) { app.view.tab = el.dataset.tab; app.render(); window.scrollTo(0, 0); },
 
-  theme() {
-    const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', next);
-    try { localStorage.setItem('investire:theme', next); } catch { /* */ }
+  // ── panel de configuración ──
+  'settings-open'(el) {
+    app.view.settings = true;
+    app.render();
+    const sec = el.dataset.sec && document.getElementById('sec-' + el.dataset.sec);
+    if (sec) sec.scrollIntoView({ block: 'start' });
   },
+  'settings-close'() { app.view.settings = false; app.render(); },
+  'ui-set'(el) {
+    const ui = app.state.settings.ui;
+    const k = el.dataset.k;
+    ui[k] = k === 'cols' ? Number(el.dataset.v) : el.dataset.v;
+    if (k === 'theme') clearThemeOverride();
+    app.commit();
+  },
+  'panel-toggle'(el) {
+    const p = app.state.settings.ui.panels.find((x) => x.id === el.dataset.id);
+    if (p) { p.on = el.checked; app.commit(); }
+  },
+  'panel-move'(el) {
+    const list = app.state.settings.ui.panels;
+    const i = list.findIndex((x) => x.id === el.dataset.id);
+    const j = i + Number(el.dataset.dir);
+    if (i < 0 || j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j], list[i]];
+    app.commit();
+  },
+  'col-toggle'(el) { app.state.settings.ui.columns[el.dataset.k] = el.checked; app.commit(); },
+  'ui-reset'() { app.state.settings.ui = defaultUI(); clearThemeOverride(); app.commit(); },
+  'prices-open'() { openModal({ title: 'Precios por instrumento', body: pricesTable(app), wide: true }); },
 
   refresh() { refreshQuotes({ manualClick: true }); },
 
