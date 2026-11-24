@@ -143,7 +143,7 @@ function dispatch(e, attr) {
 document.addEventListener('click', (e) => dispatch(e, 'data-act'));
 document.addEventListener('change', (e) => dispatch(e, 'data-change'));
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && app.view.settings && !document.getElementById('modal').open) {
+  if (e.key === 'Escape' && app.view.settings && !document.querySelector('dialog[open]')) {
     app.view.settings = false;
     app.render();
   }

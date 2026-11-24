@@ -5,7 +5,7 @@ import { exportJSON, importJSON } from '../core/store.js';
 import { buildReport } from '../core/report.js';
 import { sortTxs, TX_KINDS } from '../core/ledger.js';
 import { parse } from './fmt.js';
-import { txForm, instForm, pfForm, cashForm, flowForm, receiveForm, yearEndForm, openModal } from './forms.js';
+import { txForm, instForm, pfForm, cashForm, flowForm, receiveForm, yearEndForm, openModal, confirmDialog } from './forms.js';
 import { label, defaultReportYear, pricesTable } from './views.js';
 
 function download(name, text, type) {
@@ -79,9 +79,9 @@ export const actions = {
     txForm(null);
   },
   'tx-edit'(el) { txForm(app.state.txs.find((t) => t.id === el.dataset.id)); },
-  'tx-del'(el) {
+  async 'tx-del'(el) {
     const t = app.state.txs.find((x) => x.id === el.dataset.id);
-    if (!t || !confirm(`¿Borrar la operación de ${t.key} del ${t.date}?`)) return;
+    if (!t || !await confirmDialog({ title: 'Borrar operación', message: `¿Borrar la operación de ${t.key} del ${t.date}?` })) return;
     app.state.txs = app.state.txs.filter((x) => x.id !== t.id);
     for (const f of app.state.flows) if (f.txIds?.includes(t.id)) { f.status = 'pending'; f.txIds = f.txIds.filter((i) => i !== t.id); }
     app.commit();
@@ -96,25 +96,25 @@ export const actions = {
     if (e.target.closest('[data-act="cash-del"]')) return;
     cashForm(app.state.cash.find((c) => c.id === el.dataset.id));
   },
-  'cash-del'(el, e) {
+  async 'cash-del'(el, e) {
     e.stopPropagation();
-    if (!confirm('¿Borrar este saldo?')) return;
+    if (!await confirmDialog({ title: 'Borrar saldo', message: '¿Borrar este saldo?' })) return;
     app.state.cash = app.state.cash.filter((c) => c.id !== el.dataset.id);
     app.commit();
   },
 
   'flow-new'() { flowForm(null); },
   'flow-edit'(el) { flowForm(app.state.flows.find((f) => f.id === el.dataset.id)); },
-  'flow-del'(el) {
-    if (!confirm('¿Borrar este cobro agendado? (las operaciones ya registradas no se borran)')) return;
+  async 'flow-del'(el) {
+    if (!await confirmDialog({ title: 'Borrar cobro', message: '¿Borrar este cobro agendado? Las operaciones ya registradas no se borran.' })) return;
     app.state.flows = app.state.flows.filter((f) => f.id !== el.dataset.id);
     app.commit();
   },
   'flow-receive'(el) { receiveForm(el.dataset.id); },
-  'opt-expire'(el) {
+  async 'opt-expire'(el) {
     const [pid, key] = [el.dataset.id.slice(0, el.dataset.id.indexOf('|')), el.dataset.id.slice(el.dataset.id.indexOf('|') + 1)];
     const inst = app.state.instruments[key];
-    if (!confirm(`¿Registrar que ${label(inst)} venció sin valor?`)) return;
+    if (!await confirmDialog({ title: 'Vencimiento de opción', message: `¿Registrar que ${label(inst)} venció sin valor?`, ok: 'Registrar', danger: false })) return;
     app.state.txs.push({ id: uid(), pid, kind: 'EXPIRE', key, date: inst.option.expiry, qty: 0, price: 0, fee: 0, ccy: app.state.portfolios.find((p) => p.id === pid)?.usd || 'CCL', fx: null, note: 'Venció sin valor' });
     app.commit();
   },
@@ -172,7 +172,7 @@ export const actions = {
       if (!file) return;
       try {
         const st = importJSON(await file.text());
-        if (app.state.txs.length && !confirm('Esto reemplaza todos los datos actuales por los del respaldo. ¿Seguir?')) return;
+        if (app.state.txs.length && !await confirmDialog({ title: 'Restaurar respaldo', message: 'Esto reemplaza todos los datos actuales por los del respaldo.', ok: 'Reemplazar' })) return;
         app.state = st;
         schedule();
         app.commit();
@@ -181,9 +181,8 @@ export const actions = {
     };
     inp.click();
   },
-  reset() {
-    if (!confirm('¿Borrar TODOS los datos de Investire de este navegador? Bajá un respaldo antes: no se puede deshacer.')) return;
-    if (!confirm('Última confirmación: se borran carteras, operaciones, saldos y cobros.')) return;
+  async reset() {
+    if (!await confirmDialog({ title: 'Borrar todos los datos', message: 'Se borran todas las carteras, operaciones, saldos y cobros de este navegador. No se puede deshacer: si querés conservarlos, exportá un respaldo antes.', ok: 'Borrar todo' })) return;
     const settings = app.state.settings;
     app.state = emptyState();
     app.state.settings = settings;
@@ -227,8 +226,8 @@ export const actions = {
     download(`investire-reporte-${year}.csv`, csv(rows), 'text/csv');
   },
 
-  demo() {
-    if (app.state.txs.length && !confirm('Esto reemplaza tus datos por datos de ejemplo. ¿Seguir?')) return;
+  async demo() {
+    if (app.state.txs.length && !await confirmDialog({ title: 'Cargar datos de ejemplo', message: 'Esto reemplaza tus datos por datos de ejemplo.', ok: 'Reemplazar' })) return;
     const settings = app.state.settings;
     const quotes = app.state.quotes;
     app.state = demoState();

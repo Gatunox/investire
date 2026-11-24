@@ -40,6 +40,27 @@ export function openModal({ title, body, onSave, saveLabel = 'Guardar', left = '
   return form;
 }
 
+// Confirmación con el estilo de la app (reemplaza al confirm() del sistema).
+// Usa su propio <dialog> para poder abrirse encima de un formulario.
+export function confirmDialog({ title = 'Confirmar', message, ok = 'Borrar', danger = true }) {
+  let dlg = document.getElementById('confirm');
+  if (!dlg) {
+    dlg = Object.assign(document.createElement('dialog'), { id: 'confirm' });
+    document.body.appendChild(dlg);
+  }
+  dlg.innerHTML = `<form method="dialog">
+    <div class="m-head"><h2>${esc(title)}</h2></div>
+    <div class="m-body"><p>${esc(message)}</p></div>
+    <div class="m-foot"><button value="no">Cancelar</button><button value="yes" class="${danger ? 'danger' : 'primary'}">${esc(ok)}</button></div>
+  </form>`;
+  return new Promise((resolve) => {
+    dlg.addEventListener('close', () => resolve(dlg.returnValue === 'yes'), { once: true });
+    dlg.returnValue = '';
+    dlg.showModal();
+    dlg.querySelector('[value="no"]').focus();
+  });
+}
+
 const opt = (v, l, sel) => `<option value="${esc(v)}" ${String(sel) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
 const pfOptions = (sel) => app.state.portfolios.map((p) => opt(p.id, p.name, sel)).join('');
 const ccyOptions = (sel) => ['ARS', 'MEP', 'CCL'].map((k) => opt(k, CCY_LABEL[k], sel)).join('');
@@ -440,9 +461,9 @@ export function pfForm(existing) {
     form.querySelector('[name="usd"]').value = e.target.value === 'EXT' ? 'CCL' : 'MEP';
     if (!existing) setFees(FEE_PRESETS[e.target.value]);
   });
-  form.querySelector('[data-x="del"]')?.addEventListener('click', () => {
+  form.querySelector('[data-x="del"]')?.addEventListener('click', async () => {
     const n = s.txs.filter((t) => t.pid === existing.id).length + s.cash.filter((c) => c.pid === existing.id).length;
-    if (!confirm(`¿Borrar "${existing.name}"${n ? ` y sus ${n} operaciones/saldos` : ''}? No se puede deshacer.`)) return;
+    if (!await confirmDialog({ title: 'Borrar cartera', message: `¿Borrar "${existing.name}"${n ? ` y sus ${n} operaciones/saldos` : ''}? No se puede deshacer.` })) return;
     s.portfolios = s.portfolios.filter((x) => x.id !== existing.id);
     s.txs = s.txs.filter((t) => t.pid !== existing.id);
     s.cash = s.cash.filter((c) => c.pid !== existing.id);
