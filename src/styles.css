@@ -48,6 +48,8 @@
 }
 
 html, body { background: var(--bg); color: var(--text); }
+/* el espacio de la barra de scroll queda siempre reservado: el contenido no salta entre pestañas */
+html { scrollbar-gutter: stable; }
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
   font-size: 0.875rem; line-height: 1.45; min-height: 100vh;
@@ -70,9 +72,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 /* ── layout ── */
 .wrap { max-width: 1320px; margin: 0 auto; padding: 0 16px 48px; }
 header.top {
-  position: sticky; top: 0; z-index: 10; background: var(--bg);
+  position: sticky; top: 0; z-index: 10; background: var(--panel);
   border-bottom: 1px solid var(--border);
 }
+header.top .wrap { padding-bottom: 0; }
 .top-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 10px 0; }
 .logo { font-weight: 700; font-size: 1.0625rem; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
 .logo i { width: 22px; height: 22px; border-radius: 6px; background: #10b981; display: inline-grid; place-items: center; }
@@ -86,13 +89,17 @@ header.top {
 .dot.busy { background: var(--accent); animation: pulse 1s infinite; }
 @keyframes pulse { 50% { opacity: .3; } }
 
-nav.tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+/* pestañas tipo carpeta: la activa toma el color de la página y se abre hacia el contenido */
+nav.tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; margin-bottom: -1px; }
 nav.tabs button {
-  background: none; border: 0; color: var(--muted); padding: 9px 12px; font: inherit; cursor: pointer;
-  border-bottom: 2px solid transparent; white-space: nowrap;
+  background: none; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0;
+  color: var(--muted); padding: 8px 14px 9px; font: inherit; cursor: pointer; white-space: nowrap; position: relative;
 }
-nav.tabs button:hover { color: var(--text); }
-nav.tabs button.on { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+nav.tabs button:hover { color: var(--text); background: var(--panel-2); border-color: transparent; }
+nav.tabs button.on {
+  color: var(--text); font-weight: 600; background: var(--bg);
+  border-color: var(--border); box-shadow: inset 0 2px 0 var(--accent);
+}
 
 .pfbar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 2px 0 10px; }
 .chip {
