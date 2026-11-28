@@ -2,6 +2,7 @@
 // Con PIN configurado, lo guardado es un sobre cifrado (ver crypto.js) y la
 // clave sólo vive en memoria mientras la sesión está abierta.
 import { emptyState, today, cashBalance } from './model.js';
+import { cashFx } from './fx.js';
 import { isEnvelope, encryptText, decryptEnvelope, newSession } from './crypto.js';
 
 const KEY = 'investire:v1';
@@ -122,7 +123,7 @@ export function takeSnapshot(state) {
     if (held.has(k)) prices[k] = { price: q.price, ccy: q.ccy };
   }
   state.snapshots[d] = {
-    fx: { mep: state.quotes.fx.mep, ccl: state.quotes.fx.ccl },
+    fx: (({ mep, ccl, usdb, eurArs }) => ({ mep, ccl, usdb, eurArs }))(cashFx(state.quotes.fx, state.settings)),
     prices,
     cash: state.cash.map((c) => ({ pid: c.pid, ccy: c.ccy, amount: cashBalance(state, c), label: c.label })),
   };

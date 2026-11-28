@@ -204,6 +204,7 @@ export const actions = {
     toast(el.value === 'manual' ? 'Modo 100% offline: no se hará ninguna conexión automática' : 'Actualización automática activada');
   },
   'refresh-minutes'(el) { app.state.settings.minutes = Math.max(1, parseInt(el.value, 10) || 15); schedule(); app.commit(); },
+  'cash-usd'(el) { app.state.settings.cashUsd = el.value; app.commit(); },
   'fx-side'(el) { app.state.settings.fxSide = el.value; app.commit(); toast('Se aplica en la próxima actualización'); },
   'fx-manual'(el) {
     const v = parse(el.value);
@@ -363,10 +364,11 @@ function demoState() {
   s.quotes.prices[put] = { price: 1.2, ccy: 'USD', ts: new Date().toISOString(), src: 'manual' };
 
   s.cash.push(
-    { id: uid(), pid: ar, label: 'Disponible pesos', ccy: 'ARS', amount: 850000, date: today() },
-    { id: uid(), pid: ar, label: 'Disponible USD', ccy: 'MEP', amount: 1200, date: today() },
-    { id: uid(), pid: ib, label: 'Cash', ccy: 'CCL', amount: 3400, date: today() },
-    { id: uid(), pid: caja, label: 'Dólares billete', ccy: 'MEP', amount: 5000, date: today() },
+    { id: uid(), pid: ar, label: 'Pesos', ccy: 'ARS', amount: 850000, date: today() },
+    { id: uid(), pid: ar, label: 'Dólares MEP', ccy: 'MEP', amount: 1200, date: today() },
+    { id: uid(), pid: ib, label: 'Dólares', ccy: 'CCL', amount: 3400, date: today() },
+    { id: uid(), pid: caja, label: 'Dólares', ccy: 'USDB', amount: 5000, date: today() },
+    { id: uid(), pid: caja, label: 'Euros', ccy: 'EUR', amount: 800, date: today() },
   );
   s.flows.push(
     { id: uid(), key: lecap, date: '2026-11-30', type: 'MATURITY', perUnit: 131.32, ccy: 'ARS', status: 'pending' },

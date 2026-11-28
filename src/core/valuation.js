@@ -40,7 +40,9 @@ export function valueCash(state, pids, fx) {
     .filter((c) => !pids || pids.has(c.pid))
     .map((c) => {
       const balance = cashBalance(state, c);
-      return { item: c, balance, value: conv(balance, c.ccy, fx) };
+      const value = conv(balance, c.ccy, fx);
+      // con TC pero sin cotización de esa moneda (p. ej. euro sin actualizar): no suma a los totales
+      return { item: c, balance, value, missing: !!fx && !Number.isFinite(value.ARS) };
     });
 }
 

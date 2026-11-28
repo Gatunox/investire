@@ -16,7 +16,7 @@ export function qty(x) {
   return nf(0, Math.abs(x) < 1 ? 8 : 4).format(x);
 }
 
-export const SYM = { ARS: '$', MEP: 'US$', CCL: 'US$' };
+export const SYM = { ARS: '$', MEP: 'US$', CCL: 'US$', USDB: 'US$', EUR: '€' };
 
 export function money(x, ccy, dec) {
   if (x == null || !Number.isFinite(x)) return '—';

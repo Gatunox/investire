@@ -642,7 +642,8 @@ function renderSettings(app, c) {
         ${srow('Dólar a usar', `<select data-change="fx-side" style="width:auto"><option value="venta" ${st.fxSide === 'venta' ? 'selected' : ''}>Venta</option><option value="compra" ${st.fxSide === 'compra' ? 'selected' : ''}>Compra</option><option value="medio" ${st.fxSide === 'medio' ? 'selected' : ''}>Promedio</option></select>`)}
         ${srow('Actualizar', `<button class="primary" data-act="refresh" ${app.busy ? 'disabled' : ''}>⟳ Ahora</button>`, `Última: ${s.quotes.ts ? new Date(s.quotes.ts).toLocaleString('es-AR') : 'nunca'}`)}
         <div class="s-col"><div class="s-lbl small" style="margin-bottom:6px">Tipo de cambio <span class="faint">— ${esc(fx.src || 'sin datos')}${fx.ts ? ' · ' + ago(fx.ts) : ''}</span></div>
-          <div class="form">${fxIn('mep', 'MEP')}${fxIn('ccl', 'CCL')}${fxIn('oficial', 'Oficial')}${fxIn('blue', 'Blue')}</div></div>
+          <div class="form">${fxIn('mep', 'MEP')}${fxIn('ccl', 'CCL')}${fxIn('oficial', 'Oficial')}${fxIn('blue', 'Blue')}${fxIn('eur', 'Euro oficial')}</div></div>
+        ${srow('Dólares billete', `<select data-change="cash-usd" style="width:auto">${[['blue', 'Blue'], ['oficial', 'Oficial'], ['mep', 'MEP']].map(([k, l]) => `<option value="${k}" ${st.cashUsd === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`, 'Cotización para el efectivo en USD billete. El euro se cruza al blue (EUR/USD oficial × blue).')}
         ${srow('Precios por instrumento', '<button data-act="prices-open">Ver / cargar a mano…</button>', 'Para opciones, activos sin cotización o modo offline')}
         <div class="s-col"><div class="s-lbl small" style="margin-bottom:4px">Fuentes <span class="faint">— sólo se piden listas públicas, nunca se envían tus datos</span></div>
           ${SOURCES.map((src) => `<div class="src-row">

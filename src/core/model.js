@@ -6,7 +6,11 @@
 //   CCL  dólares "afuera" (contado con liquidación / cable, broker del exterior)
 // Las tres vistas se calculan siempre a la vez usando ARS como pivote.
 export const CCYS = ['ARS', 'MEP', 'CCL'];
-export const CCY_LABEL = { ARS: 'ARS', MEP: 'USD MEP', CCL: 'USD CCL' };
+export const CCY_LABEL = { ARS: 'ARS', MEP: 'USD MEP', CCL: 'USD CCL', USDB: 'USD billete', EUR: 'EUR' };
+// Monedas posibles de una cuenta de efectivo. USD billete y EUR se pasan a pesos y de ahí a las tres vistas:
+//   USDB  dólares en billete, al blue, oficial o MEP según la configuración
+//   EUR   euros, cruzando la cotización oficial EUR/USD con el blue
+export const CASH_CCYS = ['ARS', 'USDB', 'MEP', 'CCL', 'EUR'];
 
 // basis: el precio se cotiza cada `basis` unidades (bonos/ONs/letras: cada 100 VN)
 // mult:  multiplicador del contrato (opciones: 100 acciones por contrato)
@@ -162,6 +166,7 @@ export function emptyState() {
       lockMinutes: 5,        // con PIN: minutos sin actividad hasta bloquear
       minutes: 15,
       fxSide: 'venta',       // 'venta' | 'compra' | 'medio'
+      cashUsd: 'blue',       // cotización de los dólares billete: 'blue' | 'oficial' | 'mep'
       pnlBasis: 'MEP',       // moneda del gráfico de ganancias
       sources: { fx: true, ar: true, us: true, crypto: true, gold: true, fxHist: true },
       ui: defaultUI(),

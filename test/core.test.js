@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyState, instrumentKey, goldFineOz, quoteFactor, depositFactor, depositMaturity, cryptoClass, cashBalance, cashAccountFor } from '../src/core/model.js';
-import { conv, rateAt } from '../src/core/fx.js';
+import { conv, rateAt, cashFx } from '../src/core/fx.js';
 import { runLedger, avgPrice } from '../src/core/ledger.js';
 import { valuePositions, valueCash, mergeByInstrument, estimateRatio } from '../src/core/valuation.js';
 import { calcFee, inferFee } from '../src/core/fees.js';
@@ -308,4 +308,20 @@ test('efectivo: compras descuentan, ventas y cobros suman (sólo operaciones lig
   s.txs.push(tx({ pid: 'p2', date: '2026-01-01', kind: 'BUY', key: k, qty: 5, price: 40, ccy: 'CCL', fee: 0, initial: true, cashId: cid })); // carga inicial: no mueve
   close(cashBalance(s, acc), 10000 - 601 + 279 + 3 - 500);
   assert.equal(runLedger(s, {}).positions.get('p2|' + k).qty, 12); // pero sí suma a la tenencia
+});
+
+test('efectivo en USD billete y EUR: billete según configuración, euro cruzado al blue', () => {
+  const raw = { mep: 1600, ccl: 1700, oficial: 1500, blue: 1800, eur: 1650 };
+  let fx = cashFx(raw, { cashUsd: 'blue' });
+  close(conv(100, 'USDB', fx).ARS, 180000);
+  close(conv(100, 'EUR', fx).ARS, 100 * (1650 / 1500) * 1800); // 198.000
+  close(conv(100, 'EUR', fx).MEP, 198000 / 1600);
+  close(conv(100, 'USDB', cashFx(raw, { cashUsd: 'oficial' })).ARS, 150000);
+  close(conv(100, 'USDB', cashFx(raw, { cashUsd: 'mep' })).MEP, 100);
+  // sin cotización del euro no hay valor (no suma a los totales)
+  assert.ok(Number.isNaN(conv(100, 'EUR', cashFx({ mep: 1600, ccl: 1700 }, {})).ARS));
+  const s = emptyState();
+  s.cash.push({ id: 'c1', pid: 'p1', label: 'Euros', ccy: 'EUR', amount: 100 }, { id: 'c2', pid: 'p1', label: 'Pesos', ccy: 'ARS', amount: 1000 });
+  const v = valueCash(s, null, cashFx({ mep: 1600, ccl: 1700 }, {}));
+  assert.deepEqual(v.map((x) => x.missing), [true, false]);
 });

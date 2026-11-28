@@ -3,7 +3,7 @@
 import { today, cashBalance } from './model.js';
 import { runLedger } from './ledger.js';
 import { valuePositions, sumBy } from './valuation.js';
-import { add, conv, ZERO } from './fx.js';
+import { add, conv, ZERO, cashFx } from './fx.js';
 
 // Precios y TC al cierre del año: 1) cargados a mano para ese año,
 // 2) la foto guardada más cercana <= 31/12, 3) cotización actual (aviso).
@@ -56,7 +56,11 @@ export function buildReport(state, year, pids, current) {
   const missing = holdings.filter((r) => !r.value);
 
   const cashItems = (basis.cash || state.cash.map((c) => ({ ...c, amount: cashBalance(state, c) }))).filter((c) => !pids || pids.has(c.pid));
-  const cash = cashItems.reduce((a, c) => add(a, conv(c.amount, c.ccy, basis.fx)), { ...ZERO });
+  const cfx = cashFx(basis.fx, state.settings);
+  const cash = cashItems.reduce((a, c) => {
+    const v = conv(c.amount, c.ccy, cfx);
+    return Number.isFinite(v.ARS) || !cfx ? add(a, v) : a;
+  }, { ...ZERO });
 
   return {
     year, basis, buys, sells, income, holdings, altas, bajas, missing,

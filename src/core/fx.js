@@ -9,8 +9,26 @@ export function conv(amount, ccy, fx) {
     // sin tipo de cambio sólo se puede expresar la moneda original
     return { ARS: ccy === 'ARS' ? a : NaN, MEP: ccy === 'MEP' ? a : NaN, CCL: ccy === 'CCL' ? a : NaN };
   }
-  const ars = ccy === 'ARS' ? a : ccy === 'MEP' ? a * fx.mep : a * fx.ccl;
+  const ars = a * (rateOf(ccy, fx) || NaN);
   return { ARS: ars, MEP: ars / fx.mep, CCL: ars / fx.ccl };
+}
+
+// Pesos por unidad de cada moneda. USD billete y EUR usan los campos que agrega cashFx().
+function rateOf(ccy, fx) {
+  if (ccy === 'ARS') return 1;
+  if (ccy === 'MEP') return fx.mep;
+  if (ccy === 'CCL') return fx.ccl;
+  if (ccy === 'USDB') return fx.usdb || fx.blue || fx.mep;
+  if (ccy === 'EUR') return fx.eurArs || (fx.eur && fx.oficial && fx.blue ? (fx.eur / fx.oficial) * fx.blue : 0);
+  return 0;
+}
+
+// Completa el TC con el dólar billete elegido (blue, oficial o MEP) y el euro cruzado al blue
+export function cashFx(fx, settings) {
+  if (!fx) return fx;
+  const usdb = { oficial: fx.oficial, mep: fx.mep }[settings?.cashUsd] || fx.blue || fx.usdb || fx.mep;
+  const eurArs = fx.eur && fx.oficial && fx.blue ? (fx.eur / fx.oficial) * fx.blue : fx.eurArs || 0;
+  return { ...fx, usdb, eurArs };
 }
 
 export const add = (a, b) => ({ ARS: a.ARS + b.ARS, MEP: a.MEP + b.MEP, CCL: a.CCL + b.CCL });

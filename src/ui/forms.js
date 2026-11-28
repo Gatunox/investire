@@ -1,6 +1,6 @@
 // Diálogos: alta/edición de operaciones, instrumentos, carteras, efectivo, cobros.
 import { isDeposit, depositMaturity, depositFactor, TYPES, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, FEE_PRESETS, CEDEAR_RATIOS, CRYPTO_IDS,
-  instrumentKey, unitFactor, uid, today, goldFineOz, CASH_MOVE_KINDS, CASH_CONCEPTS, cashBalance, cashAccountFor } from '../core/model.js';
+  instrumentKey, unitFactor, uid, today, goldFineOz, CASH_CCYS, CASH_MOVE_KINDS, CASH_CONCEPTS, cashBalance, cashAccountFor } from '../core/model.js';
 import { calcFee, inferFee, effectiveFeePct } from '../core/fees.js';
 import { market, fxAt, ensureFxHistory, arQuote, cgId } from '../core/quotes.js';
 import { runLedger, sortTxs, TX_KINDS, kindLabel } from '../core/ledger.js';
@@ -70,6 +70,7 @@ export function confirmDialog({ title = 'Confirmar', message, ok = 'Borrar', dan
 const opt = (v, l, sel) => `<option value="${esc(v)}" ${String(sel) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
 const pfOptions = (sel) => app.state.portfolios.map((p) => opt(p.id, p.name, sel)).join('');
 const ccyOptions = (sel) => ['ARS', 'MEP', 'CCL'].map((k) => opt(k, CCY_LABEL[k], sel)).join('');
+const cashCcyOptions = (sel) => CASH_CCYS.map((k) => opt(k, CCY_LABEL[k], sel)).join('');
 
 function defaultPid() {
   const sel = app.pids();
@@ -555,10 +556,10 @@ export function cashForm(existing) {
     body: `<div class="form">
       <label class="f s2">Cartera / entidad<select name="pid">${pfOptions(c.pid)}</select></label>
       <label class="f s2">Cuenta<input name="label" value="${esc(c.label || '')}" placeholder="Caja de ahorro USD, saldo disponible, billetera…"></label>
-      <label class="f">Moneda<select name="ccy">${ccyOptions(c.ccy)}</select></label>
+      <label class="f">Moneda<select name="ccy">${cashCcyOptions(c.ccy)}</select></label>
       <label class="f">${moves ? 'Saldo inicial' : 'Saldo'}<input class="n" name="amount" value="${fmtIn(c.amount)}" inputmode="decimal" required>${moves ? `<span class="hint">más ${moves} movimiento${moves > 1 ? 's' : ''}: saldo actual ${money(cashBalance(s, c), c.ccy)}</span>` : ''}</label>
       <label class="f">Al día<input type="date" name="date" value="${c.date || today()}"></label>
-      <p class="small muted s4">Dólares en un banco o broker argentino: USD MEP. Dólares afuera (broker del exterior, cuenta en EE.UU.) o stablecoins: USD CCL.</p>
+      <p class="small muted s4">Dólares en un banco o broker argentino: USD MEP. Dólares afuera (broker del exterior, cuenta en EE.UU.) o stablecoins: USD CCL. Dólares físicos (caja fuerte, colchón): USD billete. Euros: EUR.</p>
     </div>`,
     onSave: (f) => {
       const amount = nval(f, 'amount');
@@ -583,7 +584,7 @@ export function cashMoveForm(existing, preset = {}) {
     <label class="f s2">Cartera / entidad<select name="pid" ${existing ? 'disabled' : ''}>${pfOptions(pid0)}</select></label>
     <label class="f s2">Cuenta<select name="cashId" ${existing ? 'disabled' : ''}>${accOptions(pid0, acc0?.id || firstAcc(pid0))}</select></label>
     <label class="f s2" data-new>Nombre de la cuenta<input name="label" placeholder="Caja de ahorro, efectivo en pesos, USDT…"></label>
-    <label class="f s2" data-new>Moneda<select name="ccy">${ccyOptions('ARS')}</select></label>
+    <label class="f s2" data-new>Moneda<select name="ccy">${cashCcyOptions('ARS')}</select></label>
     <label class="f">Movimiento<select name="kind">${Object.entries(CASH_MOVE_KINDS).map(([k, l]) => opt(k, l, m.kind)).join('')}</select></label>
     <label class="f">Concepto<select name="sub">${Object.entries(CASH_CONCEPTS).map(([k, l]) => opt(k, l, m.sub)).join('')}</select></label>
     <label class="f">Fecha<input type="date" name="date" value="${m.date}"></label>

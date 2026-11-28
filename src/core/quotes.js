@@ -7,8 +7,8 @@ const D912 = 'https://data912.com/live/';
 export const AR_LISTS = ['arg_cedears', 'arg_stocks', 'arg_bonds', 'arg_corp', 'arg_notes'];
 
 export const SOURCES = [
-  { id: 'fx', name: 'DolarApi', site: 'https://dolarapi.com', urls: ['https://dolarapi.com/v1/dolares'],
-    gives: 'Dólar MEP (bolsa), CCL, oficial, blue y cripto' },
+  { id: 'fx', name: 'DolarApi', site: 'https://dolarapi.com', urls: ['https://dolarapi.com/v1/dolares', 'https://dolarapi.com/v1/cotizaciones/eur'],
+    gives: 'Dólar MEP (bolsa), CCL, oficial, blue y cripto; euro oficial' },
   { id: 'ar', name: 'Data912', site: 'https://data912.com', urls: AR_LISTS.map((l) => D912 + l),
     gives: 'CEDEARs, acciones argentinas, bonos, ONs y letras (BYMA, puede tener demora)' },
   { id: 'us', name: 'Data912', site: 'https://data912.com', urls: [D912 + 'usa_stocks'],
@@ -82,11 +82,13 @@ export async function fetchQuotes(state) {
   const jobs = [];
 
   if (on.fx) {
-    jobs.push(getJSON(SOURCES[0].urls[0]).then((rows) => {
+    const eur = getJSON(SOURCES[0].urls[1]).catch(() => null); // si falla, el resto del TC sigue
+    jobs.push(Promise.all([getJSON(SOURCES[0].urls[0]), eur]).then(([rows, eurRow]) => {
       const by = Object.fromEntries(rows.map((r) => [r.casa, r]));
       fx = {
         mep: pickRate(by.bolsa, side), ccl: pickRate(by.contadoconliqui, side),
         oficial: pickRate(by.oficial, side), blue: pickRate(by.blue, side), cripto: pickRate(by.cripto, side),
+        eur: pickRate(eurRow, side) || undefined,
         ts: by.bolsa?.fechaActualizacion || now, src: 'DolarApi',
       };
       log.push({ src: 'DolarApi', ok: true, n: rows.length });

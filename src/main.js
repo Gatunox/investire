@@ -4,7 +4,7 @@ import { defaultUI } from './core/model.js';
 import { fetchQuotes, ensureFxHistory } from './core/quotes.js';
 import { runLedger } from './core/ledger.js';
 import { valuePositions, valueCash, mergeByInstrument, sumBy } from './core/valuation.js';
-import { add, ZERO } from './core/fx.js';
+import { add, ZERO, cashFx } from './core/fx.js';
 import { renderApp } from './ui/views.js';
 import { actions } from './ui/actions.js';
 
@@ -46,7 +46,7 @@ export const app = {
 
   fx() {
     const f = this.state.quotes.fx;
-    return f && f.mep && f.ccl ? f : null;
+    return f && f.mep && f.ccl ? cashFx(f, this.state.settings) : null;
   },
 
   // Todo lo que muestran las vistas, calculado una vez por render
@@ -58,7 +58,7 @@ export const app = {
     const groups = mergeByInstrument(rows);
     const cash = valueCash(this.state, pids, fx);
     const invested = sumBy(rows, 'value');
-    const cashTotal = cash.reduce((a, c) => add(a, c.value), { ...ZERO });
+    const cashTotal = cash.reduce((a, c) => (c.missing ? a : add(a, c.value)), { ...ZERO });
     const cost = rows.reduce((a, r) => (r.value ? add(a, r.pos.basis) : a), { ...ZERO });
     const realized = [...positions.values()].reduce((a, p) => add(add(a, p.realized), p.income), { ...ZERO });
     return {
