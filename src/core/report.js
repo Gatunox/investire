@@ -1,5 +1,6 @@
 // Reporte anual: compras, ventas, cobros, altas/bajas y tenencia al 31/12
 // con ganancia realizada (en el año) y no realizada (al cierre).
+import { today } from './model.js';
 import { runLedger } from './ledger.js';
 import { valuePositions, sumBy } from './valuation.js';
 import { add, conv, ZERO } from './fx.js';
@@ -37,7 +38,7 @@ export function buildReport(state, year, pids, current) {
   const sells = inYear.filter((e) => e.kind === 'SELL' || e.kind === 'EXPIRE');
   const income = inYear.filter((e) => e.kind === 'INCOME');
 
-  const holdings = valuePositions(state, endL.positions, basis.prices, basis.fx);
+  const holdings = valuePositions(state, endL.positions, basis.prices, basis.fx, end < today() ? end : today());
   const heldAt = (L) => new Set([...L.positions.values()].filter((p) => Math.abs(p.qty) > 1e-9).map((p) => p.key));
   const prevKeys = heldAt(prevL);
   const endKeys = heldAt(endL);

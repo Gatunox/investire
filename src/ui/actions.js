@@ -1,10 +1,11 @@
 // Acciones de la UI (data-act para clicks, data-change para cambios).
 import { app, toast, refreshQuotes, schedule, clearThemeOverride } from '../main.js';
-import { emptyState, uid, today, instrumentKey, defaultUI, TYPES, CCY_LABEL, CCYS, FLOW_TYPES } from '../core/model.js';
+import { isDeposit, depositMaturity, depositFactor, emptyState, uid, today, instrumentKey, defaultUI, TYPES, CCY_LABEL, CCYS, FLOW_TYPES } from '../core/model.js';
 import { exportJSON, importJSON } from '../core/store.js';
 import { buildReport } from '../core/report.js';
-import { sortTxs, TX_KINDS } from '../core/ledger.js';
-import { parse } from './fmt.js';
+import { sortTxs, TX_KINDS, runLedger } from '../core/ledger.js';
+import { fxAt } from '../core/quotes.js';
+import { parse, money } from './fmt.js';
 import { txForm, instForm, pfForm, cashForm, flowForm, receiveForm, yearEndForm, openModal, confirmDialog } from './forms.js';
 import { label, defaultReportYear, pricesTable } from './views.js';
 
@@ -111,6 +112,27 @@ export const actions = {
     app.commit();
   },
   'flow-receive'(el) { receiveForm(el.dataset.id); },
+  // Plazo fijo / caución vencidos: se registra el cobro como venta del capital a 1 + interés
+  async 'dep-collect'(el) {
+    const s = app.state;
+    const id = el.dataset.id;
+    const pid = id.slice(0, id.indexOf('|')), key = id.slice(id.indexOf('|') + 1);
+    const inst = s.instruments[key];
+    const pos = runLedger(s, { pids: new Set([pid]) }).positions.get(id);
+    if (!isDeposit(inst) || !pos || pos.qty <= 0) return;
+    const due = depositMaturity(inst.deposit);
+    const factor = depositFactor(inst.deposit, due);
+    const ccy = inst.quoteCcy || 'ARS';
+    const amount = pos.qty * factor;
+    const renew = !!el.dataset.renew;
+    if (!await confirmDialog({ title: renew ? 'Cobrar y renovar' : 'Registrar cobro', message: `Se registra el cobro de ${label(inst)}: ${money(amount, ccy)} (capital + intereses) el ${due.split('-').reverse().join('/')}.${renew ? ' Después se abre una nueva colocación por ese monto.' : ''}`, ok: 'Registrar', danger: false })) return;
+    const cur = app.fx();
+    const fx = fxAt(due, s.settings.fxSide) || (cur ? { mep: cur.mep, ccl: cur.ccl } : null);
+    s.txs.push({ id: uid(), pid, kind: 'SELL', key, date: due, qty: pos.qty, price: factor, fee: 0, ccy, fx, note: 'Vencimiento' });
+    app.commit();
+    if (renew) txForm(null, { pid, type: inst.type, qty: Math.round(amount * 100) / 100, name: inst.name, date: due, deposit: { tna: inst.deposit.tna, days: inst.deposit.days } });
+    else toast('Cobro registrado');
+  },
   async 'opt-expire'(el) {
     const [pid, key] = [el.dataset.id.slice(0, el.dataset.id.indexOf('|')), el.dataset.id.slice(el.dataset.id.indexOf('|') + 1)];
     const inst = app.state.instruments[key];

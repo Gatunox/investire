@@ -1,16 +1,19 @@
 // Valuación de posiciones y efectivo con las cotizaciones actuales (o de una
 // foto histórica para el reporte anual).
 import { conv, add, sub, ZERO, resolveCcy } from './fx.js';
-import { quoteFactor, unitFactor, CEDEAR_RATIOS } from './model.js';
+import { quoteFactor, unitFactor, CEDEAR_RATIOS, isDeposit, depositFactor, depositMaturity, today } from './model.js';
 
 // prices: { key: { price, ccy, pct?, ts?, src? } }   fx: { mep, ccl }
-export function valuePositions(state, positions, prices, fx) {
+// asOf: fecha de valuación (plazos fijos y cauciones devengan hasta ese día)
+export function valuePositions(state, positions, prices, fx, asOf = today()) {
   const rows = [];
   for (const pos of positions.values()) {
     if (Math.abs(pos.qty) < 1e-9) continue;
     const inst = state.instruments[pos.key];
     const pf = state.portfolios.find((p) => p.id === pos.pid);
-    const q = prices[pos.key];
+    const q = isDeposit(inst) && inst.deposit
+      ? { price: depositFactor(inst.deposit, asOf), ccy: inst.quoteCcy || 'ARS', src: asOf >= depositMaturity(inst.deposit) ? 'vencido' : 'devengado' }
+      : prices[pos.key];
     let value = null, day = null;
     if (q && Number.isFinite(q.price)) {
       const ccy = resolveCcy(q.ccy, pf);

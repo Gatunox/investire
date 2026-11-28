@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyState, instrumentKey, goldFineOz, quoteFactor } from '../src/core/model.js';
+import { emptyState, instrumentKey, goldFineOz, quoteFactor, depositFactor, depositMaturity } from '../src/core/model.js';
 import { conv, rateAt } from '../src/core/fx.js';
 import { runLedger, avgPrice } from '../src/core/ledger.js';
 import { valuePositions, mergeByInstrument, estimateRatio } from '../src/core/valuation.js';
 import { calcFee, inferFee } from '../src/core/fees.js';
 import { buildReport } from '../src/core/report.js';
-import { expandFlows } from '../src/core/flows.js';
+import { expandFlows, depositMaturities } from '../src/core/flows.js';
 
 const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 
@@ -193,4 +193,39 @@ test('agenda: cupón por cada 100 VN según tenencia a la fecha', () => {
 test('el mismo ticker en distintos tipos son instrumentos distintos', () => {
   assert.notEqual(instrumentKey('CEDEAR', 'NVDA'), instrumentKey('STOCK_US', 'nvda'));
   assert.equal(instrumentKey('CEDEAR', ' aapl '), 'CEDEAR:AAPL');
+});
+
+test('plazo fijo: interés simple devengado, tope al vencimiento y cobro como realizado', () => {
+  const { s, add } = setup();
+  const dep = { tna: 36.5, days: 30, start: '2026-01-01' };
+  assert.equal(depositMaturity(dep), '2026-01-31');
+  close(depositFactor(dep, '2026-01-11'), 1.01);          // 10 días al 36,5% = 1%
+  close(depositFactor(dep, '2026-03-01'), 1.03);          // después del vencimiento no sigue devengando
+  close(depositFactor(dep, '2025-12-31'), 1);             // antes de empezar
+  const fx = { mep: 1000, ccl: 1000 };
+  const key = add('PF', 'X1', { deposit: dep, quoteCcy: 'ARS', name: 'Galicia' });
+  s.txs.push(tx({ pid: 'p1', kind: 'BUY', key, date: '2026-01-01', qty: 1_000_000, price: 1, ccy: 'ARS', fx }));
+  const { positions } = runLedger(s, {});
+  const [row] = valuePositions(s, positions, {}, fx, '2026-01-11');
+  close(row.value.ARS, 1_010_000);
+  close(row.pnl.ARS, 10_000);
+  const [m] = depositMaturities(s, positions);
+  assert.equal(m.date, '2026-01-31');
+  close(m.amount, 1_030_000);
+  // cobro al vencimiento: venta del capital a 1,03
+  s.txs.push(tx({ pid: 'p1', kind: 'SELL', key, date: '2026-01-31', qty: 1_000_000, price: 1.03, ccy: 'ARS', fx }));
+  const after = runLedger(s, {}).positions.get('p1|' + key);
+  close(after.qty, 0);
+  close(after.realized.ARS, 30_000);
+});
+
+test('caución: el arancel reduce la ganancia realizada', () => {
+  const { s, add } = setup();
+  const dep = { tna: 29.2, days: 7, start: '2026-02-02' };
+  const fx = { mep: 1000, ccl: 1000 };
+  const key = add('CAUCION', 'C1', { deposit: dep, quoteCcy: 'ARS' });
+  s.txs.push(tx({ pid: 'p1', kind: 'BUY', key, date: '2026-02-02', qty: 365_000, price: 1, fee: 100, ccy: 'ARS', fx }));
+  s.txs.push(tx({ pid: 'p1', kind: 'SELL', key, date: depositMaturity(dep), qty: 365_000, price: depositFactor(dep, depositMaturity(dep)), ccy: 'ARS', fx }));
+  const p = runLedger(s, {}).positions.get('p1|' + key);
+  close(p.realized.ARS, 365_000 * 0.292 * 7 / 365 - 100, 1e-4); // 2044 - 100
 });

@@ -1,10 +1,10 @@
 // Vistas: cada pestaña es una función que devuelve HTML a partir del estado.
-import { TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor } from '../core/model.js';
+import { isDeposit, depositMaturity, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor } from '../core/model.js';
 import { SOURCES, market } from '../core/quotes.js';
 import { TX_KINDS, sortTxs } from '../core/ledger.js';
 import { cedearRatio, estimateRatio } from '../core/valuation.js';
 import { resolveCcy, ZERO, add } from '../core/fx.js';
-import { expandFlows, optionExpiries } from '../core/flows.js';
+import { expandFlows, optionExpiries, depositMaturities } from '../core/flows.js';
 import { buildReport } from '../core/report.js';
 import { effectiveFeePct } from '../core/fees.js';
 import { money, signed, pct, num, qty, cls, date, ago, esc } from './fmt.js';
@@ -17,11 +17,11 @@ const TABS = [
   ['efectivo', 'Efectivo'], ['cobros', 'Cobros'], ['reporte', 'Reporte anual'],
 ];
 
-const TYPE_COLOR = { CEDEAR: 1, STOCK_AR: 2, STOCK_US: 10, BOND: 4, ON: 9, LETRA: 6, CRYPTO: 5, GOLD: 3, OPTION: 7, OTHER: 8, CASH: 8 };
+const TYPE_COLOR = { CEDEAR: 1, STOCK_AR: 2, STOCK_US: 10, BOND: 4, ON: 9, LETRA: 6, CRYPTO: 5, GOLD: 3, OPTION: 7, OTHER: 8, CASH: 8, PF: 9, CAUCION: 6 };
 const color = (i) => `var(--c${((i - 1) % 10) + 1})`;
 
 // Tipos que pueden pagar dividendos, cupones, amortizaciones o vencer
-const PAYING = new Set(['CEDEAR', 'STOCK_AR', 'STOCK_US', 'BOND', 'ON', 'LETRA', 'OPTION']);
+const PAYING = new Set(['CEDEAR', 'STOCK_AR', 'STOCK_US', 'BOND', 'ON', 'LETRA', 'OPTION', 'PF', 'CAUCION']);
 
 // Secciones que aplican a las carteras elegidas: primero la cartera, después
 // lo que tiene sentido mostrar para ella.
@@ -177,13 +177,15 @@ function tabResumen(app, c) {
 
   const flows = expandFlows(s, c.pids).filter((f) => (!c.pids || f.parts.length) && f.flow.status !== 'received' && f.flow.date >= today()).slice(0, 6);
   const exp = optionExpiries(s, c.positions).slice(0, 4);
+  const deps = depositMaturities(s, c.positions).slice(0, 4);
 
   const P = {
     totales: () => `<div class="grid g3 span-all">${CCYS.map((k) => kpiCard(c, k)).join('')}</div>`,
     composicion: () => `<div class="card"><div class="card-head"><h2>Composición por tipo</h2></div>${stackBar(typeItems, c.totals.total.MEP)}
       <h3>Por cartera</h3>${stackBar(pfItems, c.totals.total.MEP)}</div>`,
     cobros: () => `<div class="card"><div class="card-head"><h2>Próximos cobros y vencimientos</h2><span class="spacer"></span><a href="#" data-act="tab" data-tab="cobros">Ver agenda</a></div>
-      ${flows.length || exp.length ? `<ul class="list-plain">
+      ${flows.length || exp.length || deps.length ? `<ul class="list-plain">
+        ${deps.map((d) => `<li><span class="muted" style="width:80px">${date(d.date)}</span><b>${esc(label(d.inst))}</b><span class="muted">${TYPES[d.inst.type].label}</span><span class="spacer"></span><span class="num">${money(d.amount, d.ccy)}</span></li>`).join('')}
         ${flows.map((f) => `<li><span class="muted" style="width:80px">${date(f.flow.date)}</span><b>${esc(label(f.inst))}</b><span class="muted">${FLOW_TYPES[f.flow.type]}</span><span class="spacer"></span><span class="num">${f.amount ? money(f.amount, f.flow.ccy) : '<span class="faint">sin tenencia</span>'}</span></li>`).join('')}
         ${exp.map((e) => `<li><span class="muted" style="width:80px">${date(e.date)}</span><b>${esc(label(e.inst))}</b><span class="muted">vence opción · ${qty(e.pos.qty)} contr.</span></li>`).join('')}
       </ul>` : '<p class="muted small">No hay cobros cargados. En la pestaña Cobros podés agendar dividendos, cupones de ONs y vencimientos de letras.</p>'}
@@ -217,6 +219,7 @@ export function label(inst) {
     return `${o.underlying} ${o.right === 'C' ? 'Call' : 'Put'} ${num(Number(o.strike), Number(o.strike) % 1 ? 2 : 0)} ${date(o.expiry).slice(0, 5)}/${o.expiry.slice(2, 4)}`;
   }
   if (inst.type === 'GOLD') return inst.name || inst.symbol;
+  if (isDeposit(inst)) return `${inst.name || TYPES[inst.type].label}${inst.deposit?.start ? ' · vence ' + date(depositMaturity(inst.deposit)).slice(0, 5) : ''}`;
   return inst.symbol;
 }
 
@@ -235,11 +238,16 @@ function qtyCell(inst, q) {
     sub = est ? `≈ ${num(q / r, 2)} acc. ${esc(inst.symbol)} <span class="warn" title="Ratio estimado con precios de mercado: cargalo en el instrumento">(~${r}:1 estimado)</span>` : r ? `≈ ${num(q / r, 4).replace(/,?0+$/, "")} acc. ${esc(inst.symbol)} <span class="faint">(${num(r, r % 1 ? 2 : 0)}:1)</span>` : '<span class="warn">sin ratio</span>';
   } else if (inst.type === 'GOLD') sub = `${qty(q * goldFineOz(inst))} oz finas`;
   else if (inst.type === 'OPTION') sub = `${q < 0 ? 'vendida' : 'comprada'} · ×${inst.option.multiplier || 100}`;
+  else if (isDeposit(inst) && inst.deposit) sub = `TNA ${num(inst.deposit.tna, 2)}% · ${inst.deposit.days} días`;
   else if (TYPES[inst.type].basis === 100) sub = 'valor nominal';
   return `<td class="n">${qty(q)}<span class="sub">${sub}</span></td>`;
 }
 
 function priceCell(inst, q, pf) {
+  if (isDeposit(inst) && q) {
+    const due = depositMaturity(inst.deposit);
+    return `<td class="n">${pct((q.price - 1) * 100, 2).replace('+', '')}<span class="sub">${q.src === 'vencido' ? '<span class="badge warn">vencido</span>' : 'devengado · vence ' + date(due).slice(0, 5)}</span></td>`;
+  }
   if (!q) return `<td class="n"><span class="badge warn">sin precio</span></td>`;
   const ccy = resolveCcy(q.ccy, pf);
   const day = Number.isFinite(q.pct) ? `<span class="${cls(q.pct)}">${pct(q.pct)}</span>` : '';
@@ -294,9 +302,9 @@ function tabPosiciones(app, c) {
         const nccy = nativeCcy(x.inst, x.pf, x.quote);
         const avg = x.qty ? x.basis[nccy] / x.qty / unitFactor(x.inst) : 0;
         return `<tr class="click" data-act="inst-open" data-key="${esc(x.inst.key)}">
-          <td class="sym-cell"><b>${esc(label(x.inst))}</b>${x.inst.name && x.inst.type !== 'GOLD' ? `<span class="sub">${esc(x.inst.name)}</span>` : ''}${combined ? `<span class="sub">${x.pfs.map((p) => esc(p?.name)).join(' · ')}</span>` : ''}</td>
+          <td class="sym-cell"><b>${esc(label(x.inst))}</b>${x.inst.name && x.inst.type !== 'GOLD' && !isDeposit(x.inst) ? `<span class="sub">${esc(x.inst.name)}</span>` : ''}${combined ? `<span class="sub">${x.pfs.map((p) => esc(p?.name)).join(' · ')}</span>` : ''}</td>
           ${qtyCell(x.inst, x.qty)}
-          ${col.avg ? `<td class="n">${money(avg, nccy)}${TYPES[x.inst.type].basis === 100 ? ' c/100' : ''}</td>` : ''}
+          ${col.avg && isDeposit(x.inst) ? '<td class="n faint">—</td>' : ''}${col.avg && !isDeposit(x.inst) ? `<td class="n">${money(avg, nccy)}${TYPES[x.inst.type].basis === 100 ? ' c/100' : ''}</td>` : ''}
           ${col.price ? priceCell(x.inst, x.quote, x.pf) : ''}
           ${col.value ? valueCell(x.value) : ''}
           ${col.pnl ? pnlCell(x.pnl, x.pct || {}) : ''}
@@ -394,6 +402,7 @@ function tabCobros(app, c) {
   const pending = flows.filter((f) => f.flow.status !== 'received');
   const done = flows.filter((f) => f.flow.status === 'received').reverse();
   const exp = optionExpiries(s, c.positions);
+  const deps = depositMaturities(s, c.positions);
   const row = (f) => {
     const late = f.flow.date < t && f.flow.status !== 'received';
     return `<tr>
@@ -411,6 +420,11 @@ function tabCobros(app, c) {
     <p class="small muted" style="margin-bottom:10px">Dividendos, cupones y amortizaciones de bonos y ONs, vencimientos de letras. El importe se calcula con lo que tengas a esa fecha. Al marcarlo cobrado se registra en Operaciones (un vencimiento total cierra la posición).</p>
     ${pending.length ? `<div class="tbl-wrap"><table>${head}<tbody>${pending.map(row).join('')}</tbody></table></div>` : '<p class="faint">No hay cobros pendientes.</p>'}
   </div>
+  ${deps.length ? `<div class="card"><h2>Plazos fijos y cauciones</h2><div class="tbl-wrap"><table><thead><tr><th>Vence</th><th>Colocación</th><th>Cartera</th><th class="n">Capital</th><th class="n">TNA</th><th class="n">A cobrar</th><th></th></tr></thead><tbody>
+    ${deps.map((d) => `<tr><td>${date(d.date)} ${d.date <= t ? '<span class="badge warn">vencido</span>' : ''}</td><td><b>${esc(label(d.inst))}</b><span class="sub">${TYPES[d.inst.type].label}</span></td>
+      <td>${esc(s.portfolios.find((p) => p.id === d.pos.pid)?.name || '')}</td><td class="n">${money(d.pos.qty, d.ccy)}</td><td class="n">${num(d.inst.deposit.tna, 2)}%</td><td class="n"><b>${money(d.amount, d.ccy)}</b></td>
+      <td style="white-space:nowrap">${d.date <= t ? `<button data-act="dep-collect" data-id="${esc(d.pos.id)}">Registrar cobro</button> <button data-act="dep-collect" data-renew="1" data-id="${esc(d.pos.id)}">Cobrar y renovar</button>` : ''}</td></tr>`).join('')}
+  </tbody></table></div></div>` : ''}
   ${exp.length ? `<div class="card"><h2>Vencimientos de opciones abiertas</h2><div class="tbl-wrap"><table><thead><tr><th>Vence</th><th>Opción</th><th class="n">Contratos</th><th>Cartera</th><th></th></tr></thead><tbody>
     ${exp.map((e) => `<tr><td>${date(e.date)} ${e.date < t ? '<span class="badge warn">vencida</span>' : ''}</td><td><b>${esc(label(e.inst))}</b></td><td class="n">${qty(e.pos.qty)}</td><td>${esc(s.portfolios.find((p) => p.id === e.pos.pid)?.name || '')}</td>
       <td>${e.date <= t ? `<button data-act="opt-expire" data-id="${esc(e.pos.id)}">Venció sin valor</button>` : ''}</td></tr>`).join('')}

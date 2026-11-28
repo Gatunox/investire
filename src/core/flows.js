@@ -1,7 +1,7 @@
 // Agenda de cobros: dividendos, cupones de ONs/bonos, amortizaciones y
 // vencimientos de letras, más los vencimientos de opciones abiertas.
 import { runLedger } from './ledger.js';
-import { TYPES } from './model.js';
+import { TYPES, isDeposit, depositFactor, depositMaturity } from './model.js';
 import { cedearRatio } from './valuation.js';
 
 // Cuánto se cobra por unidad que se tiene.
@@ -33,6 +33,18 @@ export function expandFlows(state, pids) {
     out.push({ flow: f, inst, parts, amount: parts.reduce((a, p) => a + p.amount, 0) });
   }
   return out.sort((a, b) => (a.flow.date < b.flow.date ? -1 : 1));
+}
+
+// Plazos fijos y cauciones abiertos, con el importe a cobrar al vencimiento
+export function depositMaturities(state, positions) {
+  const out = [];
+  for (const pos of positions.values()) {
+    const inst = state.instruments[pos.key];
+    if (!isDeposit(inst) || !inst.deposit || pos.qty < 1e-9) continue;
+    const factor = depositFactor(inst.deposit, depositMaturity(inst.deposit));
+    out.push({ pos, inst, date: depositMaturity(inst.deposit), factor, amount: pos.qty * factor, ccy: inst.quoteCcy || 'ARS' });
+  }
+  return out.sort((a, b) => (a.date < b.date ? -1 : 1));
 }
 
 export function optionExpiries(state, positions) {

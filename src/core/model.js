@@ -21,6 +21,8 @@ export const TYPES = {
   LETRA:    { label: 'Letra (LECAP/Boncap)', qty: 'VN',       basis: 100, quote: 'ARS', src: 'ar' },
   CRYPTO:   { label: 'Cripto',            qty: 'unidades',    basis: 1,   quote: 'USD', src: 'crypto' },
   GOLD:     { label: 'Oro físico',        qty: 'piezas',      basis: 1,   quote: 'USD', src: 'gold' },
+  PF:       { label: 'Plazo fijo',        qty: 'capital',     basis: 1,   quote: 'ARS', src: 'accrual' },
+  CAUCION:  { label: 'Caución colocadora', qty: 'capital',    basis: 1,   quote: 'ARS', src: 'accrual' },
   OPTION:   { label: 'Opción',            qty: 'contratos',   basis: 1,   quote: 'USD', src: 'manual' },
   OTHER:    { label: 'Otro (precio manual)', qty: 'unidades', basis: 1,   quote: 'ARS', src: 'manual' },
 };
@@ -136,6 +138,23 @@ export function instrumentKey(type, symbol, opt) {
   const s = String(symbol || '').trim().toUpperCase();
   if (type === 'OPTION' && opt) return `${s} ${opt.expiry} ${opt.right}${Number(opt.strike)}`;
   return `${type}:${s}`;
+}
+
+// Plazo fijo y caución: cada colocación es un instrumento propio con
+// deposit = { tna, start, days }. Se compra capital a precio 1 y se valúa con el
+// interés simple devengado: 1 + TNA × días transcurridos / 365 (tope: el plazo).
+export const isDeposit = (inst) => inst?.type === 'PF' || inst?.type === 'CAUCION';
+
+export function depositMaturity(dep) {
+  const d = new Date(dep.start + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + Number(dep.days || 0));
+  return d.toISOString().slice(0, 10);
+}
+
+export function depositFactor(dep, asOf) {
+  const elapsed = Math.round((Date.parse(asOf + 'T12:00:00Z') - Date.parse(dep.start + 'T12:00:00Z')) / 86400000);
+  const days = Math.max(0, Math.min(elapsed, Number(dep.days || 0)));
+  return 1 + (Number(dep.tna || 0) / 100) * days / 365;
 }
 
 // Factor de una operación: importe = cantidad × precio × unitFactor

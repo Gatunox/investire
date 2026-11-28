@@ -1,5 +1,5 @@
 // Diálogos: alta/edición de operaciones, instrumentos, carteras, efectivo, cobros.
-import { TYPES, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, FEE_PRESETS, CEDEAR_RATIOS, CRYPTO_IDS,
+import { isDeposit, depositMaturity, depositFactor, TYPES, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, FEE_PRESETS, CEDEAR_RATIOS, CRYPTO_IDS,
   instrumentKey, unitFactor, uid, today, goldFineOz } from '../core/model.js';
 import { calcFee, inferFee, effectiveFeePct } from '../core/fees.js';
 import { market, fxAt, ensureFxHistory, arQuote, cgId } from '../core/quotes.js';
@@ -14,7 +14,12 @@ import { app, toast } from '../main.js';
 const $ = (root, sel) => root.querySelector(sel);
 const val = (root, name) => root.querySelector(`[name="${name}"]`)?.value ?? '';
 const nval = (root, name) => parse(val(root, name));
-const fmtIn = (x, d = 2) => (Number.isFinite(x) && x !== 0 ? num(x, d).replace(/\./g, '') : '');
+// valor para un input: sin separador de miles; con más de 2 decimales se recortan los ceros sobrantes
+const fmtIn = (x, d = 2) => {
+  if (!Number.isFinite(x) || x === 0) return '';
+  const s = num(x, d).replace(/\./g, '');
+  return d > 2 ? s.replace(/(,\d*?)0+$/, '$1').replace(/,$/, '') : s;
+};
 
 // ── infraestructura ───────────────────────────────────────────────────────
 export function openModal({ title, body, onSave, saveLabel = 'Guardar', left = '', wide = false }) {
@@ -98,10 +103,11 @@ export function txForm(existing, preset = {}) {
   const type0 = inst0?.type || preset.type || 'CEDEAR';
   const pid0 = t.pid || preset.pid || defaultPid();
   const kind0 = t.kind || preset.kind || 'BUY';
-  const d0 = t.date || today();
+  const d0 = t.date || preset.date || today();
   const fx0 = t.fx || fxFor(d0).fx || {};
   const o = inst0?.option || {};
   const g = inst0?.gold || {};
+  const dep = inst0?.deposit || preset.deposit || {};
   const lock = !!inst0;
 
   const body = `<div class="form" id="txf">
@@ -110,9 +116,9 @@ export function txForm(existing, preset = {}) {
     <label class="f">Fecha<input type="date" name="date" value="${d0}"></label>
 
     <label class="f">Tipo de activo<select name="type" ${lock ? 'disabled' : ''}>${Object.entries(TYPES).map(([k, v]) => opt(k, v.label, type0)).join('')}</select></label>
-    <label class="f s2" data-show="!OPTION,!GOLD">Ticker<input name="symbol" list="symlist" autocomplete="off" value="${esc(inst0?.symbol || '')}" ${lock ? 'disabled' : ''} placeholder="AAPL, AL30, YMCXD, BTC…" style="text-transform:uppercase"><span class="hint" id="symhint"></span></label>
+    <label class="f s2" data-show="!OPTION,!GOLD,!PF,!CAUCION">Ticker<input name="symbol" list="symlist" autocomplete="off" value="${esc(inst0?.symbol || '')}" ${lock ? 'disabled' : ''} placeholder="AAPL, AL30, YMCXD, BTC…" style="text-transform:uppercase"><span class="hint" id="symhint"></span></label>
     <datalist id="symlist">${lock ? '' : symbolOptions(type0)}</datalist>
-    <label class="f" data-show="!OPTION,!GOLD">Nombre (opcional)<input name="name" value="${esc(inst0?.name || '')}"></label>
+    <label class="f" data-show="!OPTION,!GOLD,!PF,!CAUCION">Nombre (opcional)<input name="name" value="${esc(inst0?.name || '')}"></label>
 
     <fieldset data-show="OPTION"><legend>Contrato</legend>
       <label class="f">Subyacente<input name="o_under" value="${esc(o.underlying || '')}" ${lock ? 'disabled' : ''} style="text-transform:uppercase" placeholder="SPY"></label>
@@ -133,16 +139,22 @@ export function txForm(existing, preset = {}) {
       <p class="small muted s2" style="align-self:end" id="goldhint"></p>
     </fieldset>
 
+    <fieldset data-show="PF,CAUCION"><legend>Colocación</legend>
+      <label class="f s2"><span id="d_name_l">Banco / detalle</span><input name="d_name" value="${esc(inst0?.name || preset.name || '')}" placeholder="opcional"></label>
+      <label class="f">TNA %<input class="n" name="d_tna" value="${fmtIn(Number(dep.tna), 4)}" inputmode="decimal" placeholder="35"></label>
+      <label class="f">Plazo (días)<input class="n" name="d_days" value="${dep.days || ''}" inputmode="numeric" placeholder="30"><span class="hint" id="dephint"></span></label>
+    </fieldset>
+
     <label class="f" data-show="CRYPTO">ID CoinGecko<input name="cg" value="${esc(inst0?.cgId || '')}" placeholder="automático"><span class="hint">sólo si no la encuentra</span></label>
     <label class="f" data-show="CEDEAR">Ratio CEDEAR<input class="n" name="ratio" value="${inst0?.ratio || ''}" inputmode="decimal" placeholder="auto"><span class="hint" id="ratiohint"></span></label>
 
-    <label class="f" data-show="!INCOME">Cantidad<input class="n" name="qty" value="${fmtIn(t.qty, 8)}" inputmode="decimal" required><span class="hint" id="qtyhint"></span></label>
-    <label class="f" data-show="!INCOME,!EXPIRE">Precio<input class="n" name="price" value="${fmtIn(t.price, 6)}" inputmode="decimal"><span class="hint" id="pricehint"></span></label>
+    <label class="f" data-show="!INCOME">Cantidad<input class="n" name="qty" value="${fmtIn(t.qty ?? preset.qty, 8)}" inputmode="decimal" required><span class="hint" id="qtyhint"></span></label>
+    <label class="f" data-show="!INCOME,!EXPIRE,!PF,!CAUCION">Precio<input class="n" name="price" value="${fmtIn(t.price, 6)}" inputmode="decimal"><span class="hint" id="pricehint"></span></label>
     <label class="f" data-show="INCOME">Concepto<select name="sub">${['DIV', 'COUPON', 'AMORT', 'OTHER'].map((k) => opt(k, FLOW_TYPES[k], t.sub || 'DIV')).join('')}</select></label>
     <label class="f" data-show="INCOME">Importe cobrado<input class="n" name="amount" value="${fmtIn(t.amount)}" inputmode="decimal"></label>
     <label class="f">Moneda<select name="ccy">${ccyOptions(t.ccy || '')}</select></label>
 
-    <fieldset data-show="!INCOME,!EXPIRE"><legend>Comisión</legend>
+    <fieldset data-show="!INCOME,!EXPIRE,!PF"><legend>Comisión</legend>
       <label class="f">Comisión total<input class="n" name="fee" value="${fmtIn(t.fee)}" inputmode="decimal"><span class="hint" id="feehint"></span></label>
       <label class="f">o neto del boleto<input class="n" name="net" inputmode="decimal" placeholder="opcional"><span class="hint">total debitado / acreditado</span></label>
       <label class="chk small s2" style="align-self:center"><input type="checkbox" name="autofee" ${existing ? '' : 'checked'}> Calcular con la comisión de la cartera</label>
@@ -198,7 +210,8 @@ function bindTxForm(f, existing, inst0) {
     const T = TYPES[type];
     $(f, '[name="price"]').closest('label').firstChild.textContent =
       type === 'OPTION' ? 'Prima por acción' : T.basis === 100 ? 'Precio cada 100 VN' : type === 'GOLD' ? 'Precio por pieza' : 'Precio (o promedio)';
-    $(f, '[name="qty"]').closest('label').firstChild.textContent = `Cantidad (${T.qty})`;
+    $(f, '[name="qty"]').closest('label').firstChild.textContent = isDeposit({ type }) ? 'Capital' : `Cantidad (${T.qty})`;
+    $(f, '#d_name_l').textContent = type === 'CAUCION' ? 'Detalle' : 'Banco / detalle';
   }
 
   function defaultCcy() {
@@ -242,10 +255,19 @@ function bindTxForm(f, existing, inst0) {
     const out = $(f, '#txcalc');
     if (kind === 'INCOME') { out.innerHTML = `<span>Cobro: <b>${money(nval(f, 'amount'), ccy)}</b></span>`; return; }
     const q = nval(f, 'qty');
+    if (isDeposit(inst)) {
+      const d = { tna: nval(f, 'd_tna'), days: nval(f, 'd_days'), start: val(f, 'date') || today() };
+      const fee = inst.type === 'CAUCION' ? nval(f, 'fee') || 0 : 0;
+      const interest = (q || 0) * (depositFactor(d, depositMaturity(d)) - 1);
+      $(f, '#dephint').textContent = d.days > 0 ? `vence ${date(depositMaturity(d))}` : '';
+      out.innerHTML = `<span>Capital: <b>${money(q || 0, ccy)}</b></span><span>Intereses: <b>${money(interest, ccy)}</b></span>
+        ${fee ? `<span>Arancel: <b>${money(fee, ccy)}</b></span>` : ''}<span>Cobrás al vencimiento: <b>${money((q || 0) + interest - fee, ccy)}</b></span>`;
+      return;
+    }
     const p = kind === 'EXPIRE' ? 0 : nval(f, 'price');
     const gross = (q || 0) * (p || 0) * unitFactor(inst);
     const pf = curPf();
-    if (autoFee && $(f, '[name="autofee"]').checked && kind !== 'EXPIRE') {
+    if (autoFee && $(f, '[name="autofee"]').checked && kind !== 'EXPIRE' && !isDeposit(inst)) {
       $(f, '[name="fee"]').value = fmtIn(calcFee(pf?.fees, gross, q));
     }
     const net = nval(f, 'net');
@@ -328,6 +350,12 @@ function saveTx(f, existing, inst0) {
       gold = { weight: nval(f, 'g_weight'), unit: val(f, 'g_unit'), fineness: Number(val(f, 'g_fine')) };
       if (!name || !(gold.weight > 0)) throw new Error('Completá descripción y peso de la pieza');
     }
+    let deposit;
+    if (type === 'PF' || type === 'CAUCION') {
+      symbol = uid().toUpperCase();
+      name = val(f, 'd_name').trim() || TYPES[type].label;
+      deposit = {};
+    }
     if (!symbol) throw new Error('Falta el ticker');
     const key = instrumentKey(type, symbol, option);
     inst = s.instruments[key];
@@ -335,10 +363,18 @@ function saveTx(f, existing, inst0) {
       inst = { key, type, symbol, name, basis: TYPES[type].basis };
       if (option) inst.option = option;
       if (gold) inst.gold = gold;
+      if (deposit) inst.deposit = deposit;
       s.instruments[key] = inst;
     }
   }
   if (inst.type === 'CEDEAR') { const r = nval(f, 'ratio'); if (r > 0) inst.ratio = r; }
+  if (isDeposit(inst) && kind === 'BUY') {
+    const tna = nval(f, 'd_tna'), days = Math.round(nval(f, 'd_days'));
+    if (!(tna > 0) || !(days > 0)) throw new Error('Completá TNA y plazo en días');
+    inst.deposit = { tna, days, start: val(f, 'date') || today() };
+    inst.quoteCcy = val(f, 'ccy');
+    if (inst0 && val(f, 'd_name').trim()) inst.name = val(f, 'd_name').trim();
+  }
   if (inst.type === 'CRYPTO' && val(f, 'cg').trim()) inst.cgId = val(f, 'cg').trim().toLowerCase();
   if (!inst0 && val(f, 'name').trim() && inst.type !== 'GOLD') inst.name = val(f, 'name').trim();
 
@@ -353,8 +389,8 @@ function saveTx(f, existing, inst0) {
     if (!(tx.amount > 0)) throw new Error('Falta el importe');
   } else {
     tx.qty = Math.abs(nval(f, 'qty'));
-    tx.price = kind === 'EXPIRE' ? 0 : nval(f, 'price');
-    tx.fee = kind === 'EXPIRE' ? 0 : nval(f, 'fee') || 0;
+    tx.price = kind === 'EXPIRE' ? 0 : isDeposit(inst) && kind === 'BUY' ? 1 : nval(f, 'price');
+    tx.fee = kind === 'EXPIRE' || inst.type === 'PF' ? 0 : nval(f, 'fee') || 0;
     if (!(tx.qty > 0)) throw new Error('Falta la cantidad');
     if (kind !== 'EXPIRE' && !Number.isFinite(tx.price)) throw new Error('Falta el precio');
   }
@@ -366,7 +402,7 @@ function saveTx(f, existing, inst0) {
     : src === 'us' && market.us?.[inst.symbol] ? { price: market.us[inst.symbol], ccy: 'USD' } : null;
   if (live && !inst.pinManual && !s.quotes.prices[inst.key]) {
     s.quotes.prices[inst.key] = { ...live, ccy: inst.quoteCcy || live.ccy, ts: market.ts, src: 'Data912' };
-  } else if (!s.quotes.prices[inst.key] && kind !== 'INCOME' && tx.price > 0) {
+  } else if (!isDeposit(inst) && !s.quotes.prices[inst.key] && kind !== 'INCOME' && tx.price > 0) {
     const tccy = inst.type === 'GOLD' ? null : tx.ccy;
     if (tccy) s.quotes.prices[inst.key] = { price: tx.price, ccy: tccy, ts: new Date().toISOString(), src: 'manual' };
   }
