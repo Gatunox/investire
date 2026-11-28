@@ -198,9 +198,9 @@ function tabResumen(app, c) {
 
   const P = {
     totales: () => `<div class="grid g3 span-all">${CCYS.map((k) => kpiCard(c, k)).join('')}</div>`,
-    composicion: () => `<div class="card"><div class="card-head"><h2>Composición por tipo</h2></div>${stackBar(typeItems, c.totals.total.MEP)}
+    composicion: (wide) => `<div class="card${wide}"><div class="card-head"><h2>Composición por tipo</h2></div>${stackBar(typeItems, c.totals.total.MEP)}
       <h3>Por cartera</h3>${stackBar(pfItems, c.totals.total.MEP)}</div>`,
-    cobros: () => `<div class="card"><div class="card-head"><h2>Próximos cobros y vencimientos</h2><span class="spacer"></span><a href="#" data-act="tab" data-tab="cobros">Ver agenda</a></div>
+    cobros: (wide) => `<div class="card${wide}"><div class="card-head"><h2>Próximos cobros y vencimientos</h2><span class="spacer"></span><a href="#" data-act="tab" data-tab="cobros">Ver agenda</a></div>
       ${flows.length || exp.length || deps.length ? `<ul class="list-plain">
         ${deps.map((d) => `<li><span class="muted" style="width:80px">${date(d.date)}</span><b>${esc(label(d.inst))}</b><span class="muted">${TYPES[d.inst.type].label}</span><span class="spacer"></span><span class="num">${money(d.amount, d.ccy)}</span></li>`).join('')}
         ${flows.map((f) => `<li><span class="muted" style="width:80px">${date(f.flow.date)}</span><b>${esc(label(f.inst))}</b><span class="muted">${FLOW_TYPES[f.flow.type]}</span><span class="spacer"></span><span class="num">${f.amount ? money(f.amount, f.flow.ccy) : '<span class="faint">sin tenencia</span>'}</span></li>`).join('')}
@@ -216,7 +216,16 @@ function tabResumen(app, c) {
   const hasCobros = availableTabs(app, c).some(([id]) => id === 'cobros');
   const shown = ui.panels.filter((p) => p.on && P[p.id] && (p.id !== 'cobros' || hasCobros));
   if (!shown.length) return `${banners(c)}<div class="card empty"><p>Todos los paneles del Resumen están ocultos.</p><button data-act="settings-open" data-sec="distribucion">Elegir paneles</button></div>`;
-  return `${banners(c)}<div class="grid ${ui.cols === 2 ? 'g2' : ''}">${shown.map((p) => P[p.id]()).join('')}</div>`;
+  // En 2 columnas, un panel de media columna sin compañero ocupa todo el ancho
+  const HALF = new Set(['composicion', 'cobros']);
+  let run = 0;
+  const html = shown.map((p, i) => {
+    if (!HALF.has(p.id)) { run = 0; return P[p.id](); }
+    run++;
+    const alone = run % 2 === 1 && !HALF.has(shown[i + 1]?.id);
+    return P[p.id](ui.cols === 2 && alone ? ' span-all' : '');
+  }).join('');
+  return `${banners(c)}<div class="grid ${ui.cols === 2 ? 'g2' : ''}">${html}</div>`;
 }
 
 function banners(c) {
