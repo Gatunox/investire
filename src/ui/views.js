@@ -533,7 +533,7 @@ function renderSettings(app, c) {
 
       <section class="s-sec" id="sec-distribucion">
         <div class="s-title">Distribución</div>
-        ${srow('Ancho de página', sseg('width', ui.width, [['normal', 'Centrado'], ['full', 'Completo']]))}
+        ${srow('Ancho de página', sseg('width', ui.width, [['full', 'Completo'], ['center', 'Centrado']]))}
         ${srow('Columnas del Resumen', sseg('cols', ui.cols, [[1, '1'], [2, '2']]), 'Paneles debajo de los totales')}
         <div class="s-col"><div class="s-lbl small" style="margin-bottom:6px">Paneles del Resumen <span class="faint">— mostrar, ocultar y ordenar</span></div>
           <ul class="s-list">${ui.panels.map((p, i) => `<li class="${p.on ? '' : 'off'}">

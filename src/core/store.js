@@ -25,6 +25,7 @@ export function migrate(s) {
   out.settings.sources = { ...base.settings.sources, ...(s.settings?.sources || {}) };
   const ui = { ...base.settings.ui, ...(s.settings?.ui || {}) };
   const savedCols = s.settings?.ui?.columns || {};
+  if (ui.width === 'normal') ui.width = 'full'; // antes 'normal' era el centrado por defecto
   ui.columns = Object.fromEntries(Object.entries(base.settings.ui.columns).map(([k, v]) => [k, savedCols[k] ?? v]));
   // paneles nuevos que no estaban en lo guardado van al final
   const known = new Set(ui.panels.map((p) => p.id));

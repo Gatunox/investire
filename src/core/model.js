@@ -100,7 +100,7 @@ export function defaultUI() {
     theme: 'dark',          // 'dark' | 'light' | 'system'
     font: 'medium',         // 'small' | 'medium' | 'large'
     density: 'comfortable', // 'comfortable' | 'compact'
-    width: 'normal',        // 'normal' | 'full'
+    width: 'full',          // 'full' | 'center'
     cols: 2,                // columnas del Resumen debajo de los totales
     panels: Object.keys(PANELS).map((id) => ({ id, on: true })),
     columns: Object.fromEntries(Object.keys(POS_COLUMNS).map((k) => [k, true])),

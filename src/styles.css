@@ -281,6 +281,7 @@ html[data-density="compact"] .pnl-list { gap: 3px 10px; }
 
 /* ── ancho ── */
 html[data-width="full"] .wrap { max-width: none; }
+@media (min-width: 1600px) { html[data-width="full"] .wrap { padding-left: 24px; padding-right: 24px; } }
 .span-all { grid-column: 1 / -1; }
 
 /* ── panel de configuración (cajón lateral, como ddl-parser) ── */
