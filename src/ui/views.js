@@ -199,7 +199,7 @@ function tabResumen(app, c) {
   const P = {
     totales: () => `<div class="grid g3 span-all">${CCYS.map((k) => kpiCard(c, k)).join('')}</div>`,
     composicion: (wide) => `<div class="card${wide}"><div class="card-head"><h2>Composición por tipo</h2></div>${stackBar(typeItems, c.totals.total.MEP)}
-      <h3>Por cartera</h3>${stackBar(pfItems, c.totals.total.MEP)}</div>`,
+      ${pfItems.filter((x) => x.v > 0).length > 1 ? `<h3>Por cartera</h3>${stackBar(pfItems, c.totals.total.MEP)}` : ''}</div>`,
     cobros: (wide) => `<div class="card${wide}"><div class="card-head"><h2>Próximos cobros y vencimientos</h2><span class="spacer"></span><a href="#" data-act="tab" data-tab="cobros">Ver agenda</a></div>
       ${flows.length || exp.length || deps.length ? `<ul class="list-plain">
         ${deps.map((d) => `<li><span class="muted" style="width:80px">${date(d.date)}</span><b>${esc(label(d.inst))}</b><span class="muted">${TYPES[d.inst.type].label}</span><span class="spacer"></span><span class="num">${money(d.amount, d.ccy)}</span></li>`).join('')}
