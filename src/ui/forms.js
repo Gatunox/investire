@@ -198,7 +198,7 @@ function bindTxForm(f, existing, inst0, preset = {}) {
     if (sel && sel !== '__new' && !accs.some((c) => c.id === sel)) sel = accs[0]?.id || '';
     $(f, '[name="cashId"]').innerHTML = accs.map((c) => opt(c.id, `${c.label || 'Saldo'} (${money(cashBalance(s, c), c.ccy)})`, sel)).join('')
       + opt('', 'No mover efectivo', sel)
-      + (accs.length ? '' : opt('__new', `Crear cuenta "Disponible ${CCY_LABEL[ccy]}" (empieza en 0)`, sel));
+      + (accs.length ? '' : opt('__new', `Crear cuenta en ${CCY_LABEL[ccy]} (empieza en 0)`, sel));
     const hint = $(f, '#cashhint');
     hint.textContent = accs.length ? 'compras descuentan; ventas y cobros suman' : `La cartera elegida no tiene una cuenta de efectivo en ${CCY_LABEL[ccy]}.`;
     hint.classList.toggle('warn', !accs.length);

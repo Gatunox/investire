@@ -61,12 +61,12 @@ export function txCashAmount(state, tx) {
   return tx.kind === 'BUY' ? -(gross + fee) : gross - fee;
 }
 
-// Cuenta de efectivo de una cartera en una moneda; si no hay, la crea ("Disponible …")
+// Cuenta de efectivo de una cartera en una moneda; si no hay, la crea (con el nombre de la moneda)
 export function cashAccountFor(state, pid, ccy, date = today()) {
   const acc = state.cash.find((c) => c.pid === pid && c.ccy === ccy);
   if (acc) return acc.id;
   const id = uid();
-  state.cash.push({ id, pid, label: `Disponible ${CCY_LABEL[ccy]}`, ccy, amount: 0, date });
+  state.cash.push({ id, pid, label: CCY_LABEL[ccy], ccy, amount: 0, date });
   return id;
 }
 
