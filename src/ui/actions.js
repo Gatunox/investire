@@ -1,12 +1,13 @@
 // Acciones de la UI (data-act para clicks, data-change para cambios).
-import { app, toast, refreshQuotes, schedule, clearThemeOverride } from '../main.js';
+import { app, toast, refreshQuotes, schedule, clearThemeOverride, lockNow } from '../main.js';
+import { wipe } from '../core/store.js';
 import { isDeposit, depositMaturity, depositFactor, emptyState, uid, today, instrumentKey, defaultUI, TYPES, CCY_LABEL, CCYS, FLOW_TYPES } from '../core/model.js';
 import { exportJSON, importJSON } from '../core/store.js';
 import { buildReport } from '../core/report.js';
 import { sortTxs, TX_KINDS, runLedger } from '../core/ledger.js';
 import { fxAt } from '../core/quotes.js';
 import { parse, money } from './fmt.js';
-import { txForm, instForm, pfForm, cashForm, flowForm, receiveForm, yearEndForm, openModal, confirmDialog } from './forms.js';
+import { txForm, instForm, pfForm, cashForm, flowForm, receiveForm, yearEndForm, openModal, confirmDialog, pinForm } from './forms.js';
 import { label, defaultReportYear, pricesTable } from './views.js';
 
 function download(name, text, type) {
@@ -113,6 +114,16 @@ export const actions = {
   },
   'flow-receive'(el) { receiveForm(el.dataset.id); },
   // Plazo fijo / caución vencidos: se registra el cobro como venta del capital a 1 + interés
+  'pin-set'() { pinForm('set'); },
+  'pin-change'() { pinForm('change'); },
+  'pin-remove'() { pinForm('remove'); },
+  'lock-now'() { lockNow(); },
+  'lock-minutes'(el) { app.state.settings.lockMinutes = Number(el.value); app.commit(); },
+  async 'pin-forgot'() {
+    if (!await confirmDialog({ title: 'Olvidé mi PIN', message: 'Sin el PIN no hay forma de descifrar los datos. Si seguís, se borran todos los datos de Investire de este navegador y empezás de cero (después podés restaurar un respaldo).', ok: 'Borrar y empezar de cero' })) return;
+    wipe();
+    location.reload();
+  },
   async 'dep-collect'(el) {
     const s = app.state;
     const id = el.dataset.id;

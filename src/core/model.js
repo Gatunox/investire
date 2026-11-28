@@ -114,6 +114,7 @@ export function emptyState() {
     version: 1,
     settings: {
       refresh: 'start',      // 'start' | 'interval' | 'manual' (100% offline)
+      lockMinutes: 5,        // con PIN: minutos sin actividad hasta bloquear
       minutes: 15,
       fxSide: 'venta',       // 'venta' | 'compra' | 'medio'
       pnlBasis: 'MEP',       // moneda del gráfico de ganancias

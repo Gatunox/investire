@@ -229,3 +229,17 @@ test('caución: el arancel reduce la ganancia realizada', () => {
   const p = runLedger(s, {}).positions.get('p1|' + key);
   close(p.realized.ARS, 365_000 * 0.292 * 7 / 365 - 100, 1e-4); // 2044 - 100
 });
+
+test('cifrado con PIN: ida y vuelta, PIN incorrecto y sobre sin texto plano', async () => {
+  const { newSession, encryptText, decryptEnvelope, isEnvelope } = await import('../src/core/crypto.js');
+  const sess = await newSession('1234', 1000); // pocas iteraciones: sólo para el test
+  const text = JSON.stringify({ txs: [{ key: 'CEDEAR:AAPL', qty: 100 }], big: 'x'.repeat(200000) });
+  const env = await encryptText(text, sess);
+  assert.ok(isEnvelope(env));
+  assert.ok(!JSON.stringify(env).includes('AAPL'));
+  const r = await decryptEnvelope(env, '1234');
+  assert.equal(r.text, text);
+  await assert.rejects(() => decryptEnvelope(env, '1235'), /PIN incorrecto/);
+  const env2 = await encryptText(text, sess);
+  assert.notEqual(env2.iv, env.iv); // IV nuevo en cada guardado
+});

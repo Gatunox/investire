@@ -308,3 +308,15 @@ html[data-width="full"] .wrap { max-width: none; }
 .s-list li .grow { flex: 1; }
 .s-list li.off .grow { color: var(--faint); }
 .s-chk-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; font-size: 0.8125rem; }
+
+/* pantalla de bloqueo */
+.lock { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
+.lock-card {
+  width: min(360px, 100%); background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  padding: 28px 24px 20px; display: grid; gap: 12px; justify-items: center; text-align: center; box-shadow: var(--shadow);
+}
+.lock-card .logo { font-size: 1.25rem; cursor: default; }
+.lock-card p { margin: 0; font-size: 0.8125rem; }
+.lock-card input { text-align: center; font-size: 1.125rem; letter-spacing: 0.3em; height: 2.75rem; }
+.lock-card button { width: 100%; justify-content: center; height: 2.5rem; }
+.lock-err { color: var(--neg); min-height: 1.2em; }

@@ -10,6 +10,7 @@ import { expandFlows } from '../core/flows.js';
 import { num, qty, money, esc, parse, date } from './fmt.js';
 import { label } from './views.js';
 import { app, toast } from '../main.js';
+import { checkPin, setPin, removePin } from '../core/store.js';
 
 const $ = (root, sel) => root.querySelector(sel);
 const val = (root, name) => root.querySelector(`[name="${name}"]`)?.value ?? '';
@@ -673,4 +674,49 @@ export function yearEndForm(year) {
       else toast('No hay TC para esa fecha');
     } catch (e) { toast('No se pudo traer: ' + e.message); }
   });
+}
+
+// ── PIN ───────────────────────────────────────────────────────────────────
+// mode: 'set' (configurar), 'change' (cambiar), 'remove' (quitar)
+export function pinForm(mode) {
+  const titles = { set: 'Configurar PIN', change: 'Cambiar PIN', remove: 'Quitar PIN' };
+  const pinIn = (name, label, ac) => `<label class="f s2">${label}<input type="password" name="${name}" inputmode="numeric" autocomplete="${ac}"></label>`;
+  const body = `<div class="form">
+    ${mode !== 'set' ? pinIn('cur', 'PIN actual', 'current-password') : ''}
+    ${mode !== 'remove' ? pinIn('pin1', mode === 'change' ? 'PIN nuevo' : 'PIN', 'new-password') + pinIn('pin2', 'Repetir PIN', 'new-password') : ''}
+    <p class="small muted s4">${mode === 'remove'
+      ? 'Los datos vuelven a guardarse sin cifrar: cualquiera que abra la página en este navegador los va a ver.'
+      : 'Mínimo 4 caracteres; puede tener números y letras (más largo = más seguro). <b>Si lo olvidás, los datos no se pueden recuperar</b>: bajá un respaldo desde Datos locales y guardalo en un lugar seguro.'}</p>
+    <p class="small neg s4" id="pinerr"></p>
+  </div>`;
+  const form = openModal({
+    title: titles[mode],
+    body,
+    saveLabel: mode === 'remove' ? 'Quitar PIN' : 'Guardar',
+    onSave: (f) => {
+      const err = (m) => { f.querySelector('#pinerr').textContent = m; return false; };
+      const p1 = f.pin1?.value || '', p2 = f.pin2?.value || '';
+      if (mode !== 'remove') {
+        if (p1.length < 4) return err('El PIN tiene que tener al menos 4 caracteres.');
+        if (p1 !== p2) return err('Los dos PIN no coinciden.');
+      }
+      const btn = f.querySelector('button[type="submit"]');
+      btn.disabled = true;
+      (async () => {
+        try {
+          if (mode !== 'set') await checkPin(f.cur.value);
+          if (mode === 'remove') await removePin(app.state);
+          else await setPin(app.state, p1);
+          document.getElementById('modal').close();
+          app.render();
+          toast(mode === 'remove' ? 'PIN quitado: los datos ya no están cifrados' : 'PIN guardado: tus datos están cifrados');
+        } catch (e) {
+          btn.disabled = false;
+          err(e.message === 'PIN incorrecto' ? 'El PIN actual no es correcto.' : e.message);
+        }
+      })();
+      return false;
+    },
+  });
+  form.querySelector('input')?.focus();
 }

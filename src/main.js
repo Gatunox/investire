@@ -1,5 +1,6 @@
 // Investire — punto de entrada: estado, render, acciones y refresco de cotizaciones.
-import { load, save, takeSnapshot } from './core/store.js';
+import { load, save, takeSnapshot, savedUI, unlock, lock, hasPin } from './core/store.js';
+import { defaultUI } from './core/model.js';
 import { fetchQuotes, ensureFxHistory } from './core/quotes.js';
 import { runLedger } from './core/ledger.js';
 import { valuePositions, valueCash, mergeByInstrument, sumBy } from './core/valuation.js';
@@ -9,21 +10,25 @@ import { actions } from './ui/actions.js';
 
 export const VERSION = typeof __VERSION__ !== 'undefined' ? __VERSION__ : 'dev';
 
+const loaded = load();
+
 export const app = {
-  state: load(),
+  state: loaded.state || null,
+  locked: !!loaded.locked,
   view: { settings: false, tab: 'resumen', pnlBasis: null, split: false, typeFilter: '', txFilter: '', reportYear: null },
   busy: false,
   lastLog: null,
   timer: null,
 
   commit() {
-    try { save(this.state); } catch (e) { toast('No se pudo guardar: ' + e.message); }
+    if (this.locked) return;
+    try { save(this.state)?.catch?.((e) => toast('No se pudo guardar: ' + e.message)); } catch (e) { toast('No se pudo guardar: ' + e.message); }
     this.render();
   },
 
   render() {
     const root = document.getElementById('app');
-    const scroll = window.scrollY;
+    const scroll = this.locked ? 0 : window.scrollY;
     const drawerScroll = root.querySelector('.drawer-body')?.scrollTop || 0;
     const focusId = document.activeElement?.id;
     applyUI();
@@ -70,10 +75,10 @@ export const app = {
 // Apariencia: tema, letra, densidad y ancho se aplican como atributos de <html>
 let themeOverride = new URLSearchParams(location.search).get('theme'); // link desde gu2.dev
 const darkMQ = window.matchMedia('(prefers-color-scheme: dark)');
-darkMQ.addEventListener?.('change', () => app.state.settings.ui.theme === 'system' && applyUI());
+darkMQ.addEventListener?.('change', () => applyUI());
 
 export function applyUI() {
-  const ui = app.state.settings.ui;
+  const ui = app.state?.settings.ui || savedUI() || defaultUI();
   const h = document.documentElement;
   let theme = themeOverride || ui.theme;
   if (theme === 'system') theme = darkMQ.matches ? 'dark' : 'light';
@@ -96,7 +101,7 @@ export function toast(msg, ms = 2600) {
 // ── cotizaciones ──────────────────────────────────────────────────────────
 export async function refreshQuotes({ manualClick = false } = {}) {
   const s = app.state;
-  if (app.busy) return;
+  if (app.busy || app.locked) return;
   if (s.settings.refresh === 'manual' && !manualClick) return;
   app.busy = true;
   app.render();
@@ -129,6 +134,41 @@ export function schedule() {
   }
 }
 
+// ── bloqueo con PIN ──────────────────────────────────────────────────────
+// Tras N minutos sin actividad se borra el estado de la memoria y se pide el PIN.
+let lastActive = Date.now();
+for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
+  document.addEventListener(ev, () => { lastActive = Date.now(); }, { passive: true, capture: true });
+}
+function idleCheck() {
+  if (app.locked || !hasPin()) return;
+  const min = Number(app.state.settings.lockMinutes) || 5;
+  if (Date.now() - lastActive > min * 60000) lockNow();
+}
+setInterval(idleCheck, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) idleCheck(); });
+
+export async function lockNow() {
+  if (app.locked || !hasPin()) return;
+  document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+  app.view.settings = false;
+  await lock();
+  app.state = null;
+  app.locked = true;
+  clearInterval(app.timer);
+  app.render();
+}
+
+export async function unlockWith(pin) {
+  const state = await unlock(pin);
+  app.state = state;
+  app.locked = false;
+  lastActive = Date.now();
+  app.render();
+  if (state.settings.refresh !== 'manual') refreshQuotes();
+  schedule();
+}
+
 // ── eventos (delegación) ─────────────────────────────────────────────────
 function dispatch(e, attr) {
   const el = e.target.closest(`[${attr}]`);
@@ -139,6 +179,30 @@ function dispatch(e, attr) {
   if (attr === 'data-act') e.preventDefault();
   fn(el, e);
 }
+
+// Desbloqueo: cada intento fallido agrega una espera creciente
+let failures = 0;
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest('[data-lock-form]');
+  if (!form) return;
+  e.preventDefault();
+  const pin = form.pin.value;
+  if (!pin || app.unlocking) return;
+  app.unlocking = true;
+  app.lockError = '';
+  app.render();
+  await new Promise((r) => setTimeout(r, Math.min(failures, 10) * 500 + 30));
+  try {
+    await unlockWith(pin);
+    failures = 0;
+  } catch (err) {
+    failures++;
+    app.lockError = err.message === 'PIN incorrecto' ? 'PIN incorrecto' : 'No se pudo abrir: ' + err.message;
+  } finally {
+    app.unlocking = false;
+    if (app.locked) { app.render(); document.getElementById('pin')?.focus(); }
+  }
+});
 
 document.addEventListener('click', (e) => dispatch(e, 'data-act'));
 document.addEventListener('change', (e) => dispatch(e, 'data-change'));
@@ -152,8 +216,11 @@ document.addEventListener('keydown', (e) => {
 // ── arranque ─────────────────────────────────────────────────────────────
 function boot() {
   app.render();
-  if (app.state.settings.refresh !== 'manual') refreshQuotes();
-  schedule();
+  if (app.locked) { document.getElementById('pin')?.focus(); }
+  else {
+    if (app.state.settings.refresh !== 'manual') refreshQuotes();
+    schedule();
+  }
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }

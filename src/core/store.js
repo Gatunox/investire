@@ -1,21 +1,86 @@
 // Persistencia 100% local (localStorage del navegador). Nada sale de la máquina.
+// Con PIN configurado, lo guardado es un sobre cifrado (ver crypto.js) y la
+// clave sólo vive en memoria mientras la sesión está abierta.
 import { emptyState, today } from './model.js';
+import { isEnvelope, encryptText, decryptEnvelope, newSession } from './crypto.js';
 
 const KEY = 'investire:v1';
+const UI_KEY = 'investire:ui'; // apariencia, sin datos: para pintar la pantalla de bloqueo
 
+let session = null;            // { key, salt, iter } mientras está desbloqueado
+let pending = Promise.resolve();
+
+export const hasPin = () => !!session;
+
+// { state } si está en claro, o { locked: true } si hace falta el PIN
 export function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return emptyState();
-    return migrate(JSON.parse(raw));
+    if (!raw) return { state: emptyState() };
+    const d = JSON.parse(raw);
+    if (isEnvelope(d)) return { locked: true };
+    return { state: migrate(d) };
   } catch (e) {
     console.error('No se pudo leer el estado guardado', e);
-    return emptyState();
+    return { state: emptyState() };
   }
 }
 
+export function savedUI() {
+  try { return JSON.parse(localStorage.getItem(UI_KEY)) || null; } catch { return null; }
+}
+
 export function save(state) {
-  localStorage.setItem(KEY, JSON.stringify(state));
+  localStorage.setItem(UI_KEY, JSON.stringify(state.settings.ui));
+  const text = JSON.stringify(state);
+  if (!session) {
+    localStorage.setItem(KEY, text);
+    return;
+  }
+  const s = session;
+  pending = pending.then(() => encryptText(text, s)).then((env) => {
+    if (session === s) localStorage.setItem(KEY, JSON.stringify(env));
+  });
+  return pending;
+}
+
+// espera a que termine el último guardado cifrado
+export const flush = () => pending.catch(() => {});
+
+export async function unlock(pin) {
+  const env = JSON.parse(localStorage.getItem(KEY));
+  const r = await decryptEnvelope(env, pin);
+  session = r.session;
+  return migrate(JSON.parse(r.text));
+}
+
+// verifica el PIN contra lo guardado sin cambiar la sesión
+export async function checkPin(pin) {
+  await flush();
+  await decryptEnvelope(JSON.parse(localStorage.getItem(KEY)), pin);
+}
+
+export async function setPin(state, pin) {
+  await flush();
+  session = await newSession(pin);
+  await save(state);
+}
+
+export async function removePin(state) {
+  await flush();
+  session = null;
+  save(state);
+}
+
+export async function lock() {
+  await flush();
+  session = null;
+}
+
+// "Olvidé el PIN": se pierde todo lo guardado
+export function wipe() {
+  session = null;
+  localStorage.removeItem(KEY);
 }
 
 export function migrate(s) {

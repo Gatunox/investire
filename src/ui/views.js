@@ -9,6 +9,7 @@ import { buildReport } from '../core/report.js';
 import { effectiveFeePct } from '../core/fees.js';
 import { money, signed, pct, num, qty, cls, date, ago, esc } from './fmt.js';
 import { VERSION, app as APP } from '../main.js';
+import { hasPin } from '../core/store.js';
 
 const app_fx = () => APP.fx();
 
@@ -37,7 +38,22 @@ function availableTabs(app, c) {
   return TABS.filter(([id]) => show[id] ?? true);
 }
 
+// Pantalla de bloqueo: no hay datos en memoria hasta que se ingresa el PIN
+function renderLock(app) {
+  return `<div class="lock">
+    <form class="lock-card" data-lock-form autocomplete="off">
+      <span class="logo"><i></i>Investire</span>
+      <p class="muted">Tus datos están cifrados en este navegador. Ingresá tu PIN para verlos.</p>
+      <input id="pin" type="password" name="pin" inputmode="numeric" autocomplete="current-password" placeholder="PIN" aria-label="PIN" ${app.unlocking ? 'disabled' : ''}>
+      <p class="lock-err" id="pin-err">${esc(app.lockError || '')}</p>
+      <button class="primary" type="submit" ${app.unlocking ? 'disabled' : ''}>${app.unlocking ? 'Desbloqueando…' : 'Desbloquear'}</button>
+      <a href="#" class="small faint" data-act="pin-forgot">Olvidé mi PIN</a>
+    </form>
+  </div>`;
+}
+
 export function renderApp(app) {
+  if (app.locked) return renderLock(app);
   const s = app.state;
   const c = app.ctx();
   const tabs = availableTabs(app, c);
@@ -51,6 +67,7 @@ export function renderApp(app) {
       ${fxBar(c.fx)}
       <span class="spacer"></span>
       ${quoteStatus(app)}
+      ${hasPin() ? '<button class="gear" data-act="lock-now" title="Bloquear ahora">🔒</button>' : ''}
       <button class="gear" data-act="settings-open" title="Configuración">⚙</button>
     </div>
     ${s.portfolios.length ? pfBar(app) : ''}
@@ -590,6 +607,17 @@ function renderSettings(app, c) {
             <button class="ghost" data-act="pf-edit" data-id="${p.id}" title="Editar cartera y comisiones">✎</button></li>`;
         }).join('')}</ul>` : '<p class="faint small">No hay carteras.</p>'}
         ${srow('', '<button data-act="pf-new">+ Nueva cartera</button>')}
+      </section>
+
+      <section class="s-sec" id="sec-seguridad">
+        <div class="s-title">Seguridad</div>
+        ${hasPin() ? `
+          <p class="small muted">Los datos están <b>cifrados con tu PIN</b>. Sin él no se pueden ver, ni entrando a la página ni mirando el almacenamiento del navegador.</p>
+          ${srow('Bloquear tras', `<select data-change="lock-minutes" style="width:auto">${[1, 2, 5, 10, 15, 30, 60].map((m) => `<option value="${m}" ${Number(st.lockMinutes || 5) === m ? 'selected' : ''}>${m} min sin actividad</option>`).join('')}</select>`)}
+          ${srow('PIN', '<span class="toolbar"><button data-act="pin-change">Cambiar PIN</button><button data-act="pin-remove">Quitar PIN</button></span>')}
+          ${srow('', '<button data-act="lock-now">🔒 Bloquear ahora</button>')}`
+        : `<p class="small muted">Hoy cualquiera que abra esta página en este navegador ve tus datos. Con un PIN se guardan cifrados y se piden al entrar y después de un rato sin uso.</p>
+          ${srow('PIN', '<button class="primary" data-act="pin-set">Configurar PIN…</button>')}`}
       </section>
 
       <section class="s-sec" id="sec-datos">
