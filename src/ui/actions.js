@@ -4,10 +4,11 @@ import { wipe } from '../core/store.js';
 import { isDeposit, depositMaturity, depositFactor, emptyState, uid, today, instrumentKey, defaultUI, TYPES, CCY_LABEL, CCYS, FLOW_TYPES } from '../core/model.js';
 import { exportJSON, importJSON } from '../core/store.js';
 import { buildReport } from '../core/report.js';
-import { sortTxs, TX_KINDS, runLedger } from '../core/ledger.js';
+import { sortTxs, kindLabel, runLedger } from '../core/ledger.js';
+import { exerciseTrade } from '../core/flows.js';
 import { fxAt } from '../core/quotes.js';
 import { parse, money } from './fmt.js';
-import { txForm, instForm, pfForm, cashForm, flowForm, receiveForm, yearEndForm, openModal, confirmDialog, pinForm } from './forms.js';
+import { txForm, instForm, pfForm, cashForm, cashMoveForm, flowForm, receiveForm, yearEndForm, openModal, confirmDialog, pinForm } from './forms.js';
 import { label, defaultReportYear, pricesTable } from './views.js';
 
 function download(name, text, type) {
@@ -108,10 +109,17 @@ export const actions = {
     if (e.target.closest('[data-act="cash-del"]')) return;
     cashForm(app.state.cash.find((c) => c.id === el.dataset.id));
   },
+  'cash-move-new'() {
+    if (!app.state.portfolios.length) return pfForm(null);
+    cashMoveForm(null, { pid: app.state.selection.length === 1 ? app.state.selection[0] : undefined });
+  },
+  'cash-move-edit'(el) { cashMoveForm(app.state.cashMoves.find((m) => m.id === el.dataset.id)); },
   async 'cash-del'(el, e) {
     e.stopPropagation();
-    if (!await confirmDialog({ title: 'Borrar saldo', message: '¿Borrar este saldo?' })) return;
+    const n = app.state.cashMoves.filter((m) => m.cashId === el.dataset.id).length;
+    if (!await confirmDialog({ title: 'Borrar cuenta', message: `¿Borrar esta cuenta${n ? ` y sus ${n} movimientos` : ''}?` })) return;
     app.state.cash = app.state.cash.filter((c) => c.id !== el.dataset.id);
+    app.state.cashMoves = app.state.cashMoves.filter((m) => m.cashId !== el.dataset.id);
     app.commit();
   },
 
@@ -154,12 +162,30 @@ export const actions = {
     if (renew) txForm(null, { pid, type: inst.type, qty: Math.round(amount * 100) / 100, name: inst.name, date: due, deposit: { tna: inst.deposit.tna, days: inst.deposit.days } });
     else toast('Cobro registrado');
   },
-  async 'opt-expire'(el) {
-    const [pid, key] = [el.dataset.id.slice(0, el.dataset.id.indexOf('|')), el.dataset.id.slice(el.dataset.id.indexOf('|') + 1)];
-    const inst = app.state.instruments[key];
-    if (!await confirmDialog({ title: 'Vencimiento de opción', message: `¿Registrar que ${label(inst)} venció sin valor?`, ok: 'Registrar', danger: false })) return;
-    app.state.txs.push({ id: uid(), pid, kind: 'EXPIRE', key, date: inst.option.expiry, qty: 0, price: 0, fee: 0, ccy: app.state.portfolios.find((p) => p.id === pid)?.usd || 'CCL', fx: null, note: 'Venció sin valor' });
+
+  // Opción vencida abierta: OTM se cierra a 0; ITM además se carga la operación con el subyacente al strike
+  async 'opt-otm'(el) {
+    const x = expiredPos(el.dataset.id);
+    if (!x) return;
+    const msg = x.pos.qty > 0 ? 'Se pierde la prima pagada.' : 'La prima cobrada queda como ganancia.';
+    if (!await confirmDialog({ title: 'Venció sin ejercer', message: `${label(x.inst)} terminó OTM. ${msg}`, ok: 'Registrar', danger: false })) return;
+    app.state.txs.push(closeOption(x, false));
     app.commit();
+    toast('Vencimiento registrado');
+  },
+  'opt-exercise'(el) {
+    const x = expiredPos(el.dataset.id);
+    if (!x) return;
+    const tr = exerciseTrade(x.pos, x.inst);
+    const s = app.state;
+    const und = Object.values(s.instruments).find((i) => i.symbol === tr.symbol && ['STOCK_US', 'STOCK_AR', 'CEDEAR'].includes(i.type));
+    const ccy = sortTxs(s.txs).reverse().find((t) => t.key === x.inst.key && t.pid === x.pos.pid)?.ccy || s.portfolios.find((p) => p.id === x.pos.pid)?.usd || 'CCL';
+    txForm(null, {
+      ...tr, pid: x.pos.pid, key: und?.key, type: und?.type || (ccy === 'ARS' ? 'STOCK_AR' : 'STOCK_US'), ccy,
+      title: `${x.pos.qty > 0 ? 'Ejercicio' : 'Asignación'}: ${label(x.inst)}`,
+      note: `${x.pos.qty > 0 ? 'Ejercicio' : 'Asignación'} de ${label(x.inst)}`,
+      after: () => s.txs.push(closeOption(x, true)),
+    });
   },
 
   'pnl-basis'(el) { app.view.pnlBasis = el.dataset.ccy; app.state.settings.pnlBasis = el.dataset.ccy; app.commit(); },
@@ -240,7 +266,7 @@ export const actions = {
       for (const t of sortTxs(s.txs)) {
         const i = s.instruments[t.key];
         if (!i) continue;
-        rows.push([t.date, pfName(t.pid), TX_KINDS[t.kind], t.sub ? FLOW_TYPES[t.sub] : '', label(i), TYPES[i.type].label, t.qty, t.price, t.amount, t.ccy, t.fee, t.fx?.mep, t.fx?.ccl, t.note]);
+        rows.push([t.date, pfName(t.pid), kindLabel(t), t.kind === 'INCOME' ? FLOW_TYPES[t.sub] || '' : '', label(i), TYPES[i.type].label, t.qty, t.price, t.amount, t.ccy, t.fee, t.fx?.mep, t.fx?.ccl, t.note]);
       }
       download(`investire-operaciones-${today()}.csv`, csv(rows), 'text/csv');
       return;
@@ -351,4 +377,18 @@ function demoState() {
     { id: uid(), key: aapl, date: '2027-02-13', type: 'DIV', perUnit: 0.26, perShare: true, ccy: 'MEP', status: 'pending' },
   );
   return s;
+}
+
+function expiredPos(id) {
+  const pos = runLedger(app.state, {}).positions.get(id);
+  const inst = pos && app.state.instruments[pos.key];
+  return pos && inst?.type === 'OPTION' && Math.abs(pos.qty) > 1e-9 ? { pos, inst } : null;
+}
+
+function closeOption({ pos, inst }, exercised) {
+  return {
+    id: uid(), pid: pos.pid, kind: 'EXPIRE', key: pos.key, date: inst.option.expiry, qty: 0, price: 0, fee: 0,
+    ccy: app.state.portfolios.find((p) => p.id === pos.pid)?.usd || 'CCL', fx: null,
+    ...(exercised ? { sub: 'EXERCISE', note: 'Ejercida / asignada' } : { note: 'Venció sin ejercer (OTM)' }),
+  };
 }

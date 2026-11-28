@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyState, instrumentKey, goldFineOz, quoteFactor, depositFactor, depositMaturity, cryptoClass } from '../src/core/model.js';
+import { emptyState, instrumentKey, goldFineOz, quoteFactor, depositFactor, depositMaturity, cryptoClass, cashBalance } from '../src/core/model.js';
 import { conv, rateAt } from '../src/core/fx.js';
 import { runLedger, avgPrice } from '../src/core/ledger.js';
-import { valuePositions, mergeByInstrument, estimateRatio } from '../src/core/valuation.js';
+import { valuePositions, valueCash, mergeByInstrument, estimateRatio } from '../src/core/valuation.js';
 import { calcFee, inferFee } from '../src/core/fees.js';
 import { buildReport } from '../src/core/report.js';
-import { expandFlows, depositMaturities } from '../src/core/flows.js';
+import { expandFlows, depositMaturities, expiredOptions, exerciseTrade } from '../src/core/flows.js';
 
 const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 
@@ -250,4 +250,44 @@ test('clase de cripto: Bitcoin, stablecoin o altcoin', () => {
   assert.equal(cryptoClass({ symbol: 'DAI' }), 'STABLE');
   assert.equal(cryptoClass({ symbol: 'ETH' }), 'ALT');
   assert.equal(cryptoClass({ symbol: 'SOL' }), 'ALT');
+});
+
+test('opción vencida abierta: queda pendiente desde el día siguiente y el ejercicio va al strike', () => {
+  const { s, add } = setup();
+  const mk = (right) => add('OPTION', 'KO', { option: { underlying: 'KO', right, strike: 90, expiry: '2025-06-20', multiplier: 100 } });
+  const put = mk('P'), call = mk('C');
+  const fx = { mep: 1000, ccl: 1000 };
+  s.txs.push(tx({ pid: 'p2', date: '2025-05-01', kind: 'SELL', key: put, qty: 2, price: 5, ccy: 'CCL', fee: 0, fx }));
+  s.txs.push(tx({ pid: 'p2', date: '2025-05-01', kind: 'BUY', key: call, qty: 1, price: 3, ccy: 'CCL', fee: 0, fx }));
+  let L = runLedger(s, {});
+  assert.equal(expiredOptions(s, L.positions, '2025-06-20').length, 0); // el día del vencimiento todavía se puede cerrar
+  assert.equal(expiredOptions(s, L.positions, '2025-06-21').length, 2);
+  // put lanzado ITM -> asignación: compra 200 acciones a 90; call comprado ITM -> ejercicio: compra 100 a 90
+  const tr = (k) => exerciseTrade(L.positions.get('p2|' + k), s.instruments[k]);
+  assert.deepEqual(tr(put), { kind: 'BUY', symbol: 'KO', qty: 200, price: 90, date: '2025-06-20' });
+  assert.equal(tr(call).kind, 'BUY');
+  L.positions.get('p2|' + put).qty = 2; // put comprado -> venta
+  assert.equal(tr(put).kind, 'SELL');
+  L.positions.get('p2|' + call).qty = -1; // call lanzado -> venta
+  assert.equal(tr(call).kind, 'SELL');
+  // cerrar el put lanzado sin ejercer: la prima queda como ganancia y deja de estar pendiente
+  s.txs.push(tx({ pid: 'p2', date: '2025-06-20', kind: 'EXPIRE', key: put, qty: 0, price: 0, ccy: 'CCL', fx }));
+  L = runLedger(s, {});
+  close(L.positions.get('p2|' + put).realized.CCL, 1000);
+  assert.deepEqual(expiredOptions(s, L.positions, '2025-06-21').map((e) => e.inst.key), [call]);
+});
+
+test('efectivo: saldo inicial más ingresos menos egresos', () => {
+  const s = emptyState();
+  s.cash.push({ id: 'c1', pid: 'p1', label: 'Caja fuerte', ccy: 'MEP', amount: 1000, date: '2026-01-01' });
+  s.cash.push({ id: 'c2', pid: 'p2', label: 'Banco', ccy: 'ARS', amount: 0, date: '2026-01-01' });
+  s.cashMoves.push({ id: 'm1', cashId: 'c1', kind: 'IN', sub: 'SALARY', date: '2026-02-01', amount: 500 });
+  s.cashMoves.push({ id: 'm2', cashId: 'c1', kind: 'OUT', sub: 'EXPENSE', date: '2026-02-05', amount: 200 });
+  s.cashMoves.push({ id: 'm3', cashId: 'c2', kind: 'IN', sub: 'SALARY', date: '2026-02-01', amount: 2000000 });
+  assert.equal(cashBalance(s, s.cash[0]), 1300);
+  const v = valueCash(s, new Set(['p1']), { mep: 1000, ccl: 1100 });
+  assert.equal(v.length, 1);
+  assert.equal(v[0].balance, 1300);
+  close(v[0].value.ARS, 1300000);
+  close(valueCash(s, null, { mep: 1000, ccl: 1100 })[1].value.MEP, 2000);
 });

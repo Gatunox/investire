@@ -35,6 +35,17 @@ export const FLOW_TYPES = {
   OTHER:    'Otro cobro',
 };
 
+// Movimientos de efectivo: el saldo de una cuenta es su saldo inicial más ingresos menos egresos.
+export const CASH_MOVE_KINDS = { IN: 'Ingreso', OUT: 'Egreso' };
+export const CASH_CONCEPTS = {
+  SALARY: 'Salario', TRANSFER: 'Transferencia', DEPOSIT: 'Depósito', WITHDRAW: 'Retiro',
+  EXPENSE: 'Gasto', INTEREST: 'Intereses', OTHER: 'Otro',
+};
+
+export function cashBalance(state, item) {
+  return (state.cashMoves || []).reduce((a, m) => (m.cashId === item.id ? a + (m.kind === 'OUT' ? -1 : 1) * (Number(m.amount) || 0) : a), Number(item.amount) || 0);
+}
+
 export const GRAMS_PER_OZ = 31.1034768;
 
 // Ratios CEDEAR de referencia (CEDEARs por acción subyacente). Pueden cambiar
@@ -135,6 +146,7 @@ export function emptyState() {
     instruments: {},
     txs: [],
     cash: [],
+    cashMoves: [],           // ingresos y egresos de cada cuenta de efectivo
     flows: [],
     quotes: { fx: null, prices: {}, ts: null, log: [] },
     snapshots: {},

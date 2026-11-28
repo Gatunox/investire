@@ -15,8 +15,11 @@ export const TX_KINDS = {
   BUY: 'Compra',
   SELL: 'Venta',
   INCOME: 'Cobro',
-  EXPIRE: 'Vencimiento sin valor',
+  EXPIRE: 'Venció sin ejercer',
 };
+
+// Una opción ejercida o asignada se cierra igual que una vencida (a 0); cambia el nombre.
+export const kindLabel = (t) => (t.kind === 'EXPIRE' && t.sub === 'EXERCISE' ? 'Ejercida / asignada' : TX_KINDS[t.kind]);
 
 export function sortTxs(txs) {
   return txs

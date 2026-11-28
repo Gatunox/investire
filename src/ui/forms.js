@@ -1,9 +1,9 @@
 // Diálogos: alta/edición de operaciones, instrumentos, carteras, efectivo, cobros.
 import { isDeposit, depositMaturity, depositFactor, TYPES, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, FEE_PRESETS, CEDEAR_RATIOS, CRYPTO_IDS,
-  instrumentKey, unitFactor, uid, today, goldFineOz } from '../core/model.js';
+  instrumentKey, unitFactor, uid, today, goldFineOz, CASH_MOVE_KINDS, CASH_CONCEPTS, cashBalance } from '../core/model.js';
 import { calcFee, inferFee, effectiveFeePct } from '../core/fees.js';
 import { market, fxAt, ensureFxHistory, arQuote, cgId } from '../core/quotes.js';
-import { runLedger, sortTxs, TX_KINDS } from '../core/ledger.js';
+import { runLedger, sortTxs, TX_KINDS, kindLabel } from '../core/ledger.js';
 import { estimateRatio, cedearRatio } from '../core/valuation.js';
 import { yearEndBasis } from '../core/report.js';
 import { expandFlows } from '../core/flows.js';
@@ -113,11 +113,11 @@ export function txForm(existing, preset = {}) {
 
   const body = `<div class="form" id="txf">
     <label class="f s2">Cartera<select name="pid">${pfOptions(pid0)}</select></label>
-    <label class="f">Operación<select name="kind">${Object.entries(TX_KINDS).map(([k, l]) => opt(k, l, kind0)).join('')}</select></label>
+    <label class="f">Operación<select name="kind">${Object.entries(TX_KINDS).filter(([k]) => k !== 'EXPIRE' || kind0 === 'EXPIRE').map(([k, l]) => opt(k, l, kind0)).join('')}</select></label>
     <label class="f">Fecha<input type="date" name="date" value="${d0}"></label>
 
-    <label class="f">Tipo de activo<select name="type" ${lock ? 'disabled' : ''}>${Object.entries(TYPES).map(([k, v]) => opt(k, v.label, type0)).join('')}</select></label>
-    <label class="f s2" data-show="!OPTION,!GOLD,!PF,!CAUCION">Ticker<input name="symbol" list="symlist" autocomplete="off" value="${esc(inst0?.symbol || '')}" ${lock ? 'disabled' : ''} placeholder="AAPL, AL30, YMCXD, BTC…" style="text-transform:uppercase"><span class="hint" id="symhint"></span></label>
+    <label class="f">Tipo de activo<select name="type" ${lock ? 'disabled' : ''}>${Object.entries(TYPES).map(([k, v]) => opt(k, v.label, type0)).join('')}${existing ? '' : '<option value="CASH">Efectivo (ingreso / egreso)</option>'}</select></label>
+    <label class="f s2" data-show="!OPTION,!GOLD,!PF,!CAUCION">Ticker<input name="symbol" list="symlist" autocomplete="off" value="${esc(inst0?.symbol || preset.symbol || '')}" ${lock ? 'disabled' : ''} placeholder="AAPL, AL30, YMCXD, BTC…" style="text-transform:uppercase"><span class="hint" id="symhint"></span></label>
     <datalist id="symlist">${lock ? '' : symbolOptions(type0)}</datalist>
     <label class="f" data-show="!OPTION,!GOLD,!PF,!CAUCION">Nombre (opcional)<input name="name" value="${esc(inst0?.name || '')}"></label>
 
@@ -150,10 +150,10 @@ export function txForm(existing, preset = {}) {
     <label class="f" data-show="CEDEAR">Ratio CEDEAR<input class="n" name="ratio" value="${inst0?.ratio || ''}" inputmode="decimal" placeholder="auto"><span class="hint" id="ratiohint"></span></label>
 
     <label class="f" data-show="!INCOME">Cantidad<input class="n" name="qty" value="${fmtIn(t.qty ?? preset.qty, 8)}" inputmode="decimal" required><span class="hint" id="qtyhint"></span></label>
-    <label class="f" data-show="!INCOME,!EXPIRE,!PF,!CAUCION">Precio<input class="n" name="price" value="${fmtIn(t.price, 6)}" inputmode="decimal"><span class="hint" id="pricehint"></span></label>
+    <label class="f" data-show="!INCOME,!EXPIRE,!PF,!CAUCION">Precio<input class="n" name="price" value="${fmtIn(t.price ?? preset.price, 6)}" inputmode="decimal"><span class="hint" id="pricehint"></span></label>
     <label class="f" data-show="INCOME">Concepto<select name="sub">${['DIV', 'COUPON', 'AMORT', 'OTHER'].map((k) => opt(k, FLOW_TYPES[k], t.sub || 'DIV')).join('')}</select></label>
     <label class="f" data-show="INCOME">Importe cobrado<input class="n" name="amount" value="${fmtIn(t.amount)}" inputmode="decimal"></label>
-    <label class="f">Moneda<select name="ccy">${ccyOptions(t.ccy || '')}</select></label>
+    <label class="f">Moneda<select name="ccy">${ccyOptions(t.ccy || preset.ccy || '')}</select></label>
 
     <fieldset data-show="!INCOME,!EXPIRE,!PF"><legend>Comisión</legend>
       <label class="f">Comisión total<input class="n" name="fee" value="${fmtIn(t.fee)}" inputmode="decimal"><span class="hint" id="feehint"></span></label>
@@ -167,24 +167,24 @@ export function txForm(existing, preset = {}) {
       <p class="small muted s2" style="align-self:end" id="fxhint">${existing ? 'Guardado con la operación.' : esc(fxFor(d0).src)}</p>
     </fieldset>
 
-    <label class="f s4">Nota<input name="note" value="${esc(t.note || '')}"></label>
+    <label class="f s4">Nota<input name="note" value="${esc(t.note || preset.note || '')}"></label>
     <div class="calc" id="txcalc"></div>
   </div>`;
 
   const form = openModal({
-    title: existing ? 'Editar operación' : 'Nueva operación',
+    title: existing ? 'Editar operación' : preset.title || 'Nueva operación',
     body,
     wide: true,
-    onSave: (f) => saveTx(f, existing, inst0),
+    onSave: (f) => { saveTx(f, existing, inst0); preset.after?.(); },
     left: existing ? '' : '<span class="small muted">Para una posición que ya tenés: Compra con la cantidad y el precio promedio.</span>',
   });
-  bindTxForm(form, existing, inst0);
+  bindTxForm(form, existing, inst0, preset);
 }
 
-function bindTxForm(f, existing, inst0) {
+function bindTxForm(f, existing, inst0, preset = {}) {
   const s = app.state;
   let autoFee = !existing;
-  let ccyTouched = !!existing;
+  let ccyTouched = !!existing || !!preset.ccy;
   let fxTouched = !!existing;
 
   const curType = () => inst0?.type || val(f, 'type');
@@ -315,6 +315,11 @@ function bindTxForm(f, existing, inst0) {
   });
   f.addEventListener('change', (e) => {
     const n = e.target.name;
+    if (n === 'type' && val(f, 'type') === 'CASH') {
+      document.getElementById('modal').close();
+      cashMoveForm(null, { pid: val(f, 'pid'), date: val(f, 'date') });
+      return;
+    }
     if (n === 'type') {
       $(f, '#symlist').innerHTML = symbolOptions(val(f, 'type'));
       visibility(); defaultCcy(); hints();
@@ -394,6 +399,7 @@ function saveTx(f, existing, inst0) {
     tx.fee = kind === 'EXPIRE' || inst.type === 'PF' ? 0 : nval(f, 'fee') || 0;
     if (!(tx.qty > 0)) throw new Error('Falta la cantidad');
     if (kind !== 'EXPIRE' && !Number.isFinite(tx.price)) throw new Error('Falta el precio');
+    if (kind === 'EXPIRE' && existing?.sub) tx.sub = existing.sub;
   }
   if (existing) s.txs[s.txs.findIndex((x) => x.id === existing.id)] = tx;
   else s.txs.push(tx);
@@ -432,7 +438,7 @@ export function instForm(key) {
   </div>
   <h3>Operaciones (${txs.length})</h3>
   ${txs.length ? `<div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Cartera</th><th>Tipo</th><th class="n">Cant.</th><th class="n">Precio / importe</th></tr></thead><tbody>
-    ${txs.map((t) => `<tr><td>${date(t.date)}</td><td>${esc(s.portfolios.find((p) => p.id === t.pid)?.name || '')}</td><td>${t.kind === 'INCOME' ? FLOW_TYPES[t.sub] : TX_KINDS[t.kind]}</td><td class="n">${t.kind === 'INCOME' ? '' : qty(t.qty)}</td><td class="n">${money(t.kind === 'INCOME' ? t.amount : t.price, t.ccy)}</td></tr>`).join('')}
+    ${txs.map((t) => `<tr><td>${date(t.date)}</td><td>${esc(s.portfolios.find((p) => p.id === t.pid)?.name || '')}</td><td>${t.kind === 'INCOME' ? FLOW_TYPES[t.sub] : kindLabel(t)}</td><td class="n">${t.kind === 'INCOME' ? '' : qty(t.qty)}</td><td class="n">${money(t.kind === 'INCOME' ? t.amount : t.price, t.ccy)}</td></tr>`).join('')}
   </tbody></table></div>` : ''}`;
   const form = openModal({
     title: esc(label(inst)),
@@ -503,6 +509,8 @@ export function pfForm(existing) {
     if (!await confirmDialog({ title: 'Borrar cartera', message: `¿Borrar "${existing.name}"${n ? ` y sus ${n} operaciones/saldos` : ''}? No se puede deshacer.` })) return;
     s.portfolios = s.portfolios.filter((x) => x.id !== existing.id);
     s.txs = s.txs.filter((t) => t.pid !== existing.id);
+    const gone = new Set(s.cash.filter((c) => c.pid === existing.id).map((c) => c.id));
+    s.cashMoves = s.cashMoves.filter((m) => !gone.has(m.cashId));
     s.cash = s.cash.filter((c) => c.pid !== existing.id);
     s.selection = s.selection.filter((x) => x !== existing.id);
     document.getElementById('modal').close(); app.commit();
@@ -513,13 +521,14 @@ export function pfForm(existing) {
 export function cashForm(existing) {
   const s = app.state;
   const c = existing || { pid: defaultPid(), ccy: 'ARS', date: today() };
+  const moves = existing ? s.cashMoves.filter((m) => m.cashId === existing.id).length : 0;
   openModal({
     title: existing ? 'Editar saldo' : 'Agregar saldo',
     body: `<div class="form">
       <label class="f s2">Cartera / entidad<select name="pid">${pfOptions(c.pid)}</select></label>
       <label class="f s2">Cuenta<input name="label" value="${esc(c.label || '')}" placeholder="Caja de ahorro USD, saldo disponible, billetera…"></label>
       <label class="f">Moneda<select name="ccy">${ccyOptions(c.ccy)}</select></label>
-      <label class="f">Saldo<input class="n" name="amount" value="${fmtIn(c.amount)}" inputmode="decimal" required></label>
+      <label class="f">${moves ? 'Saldo inicial' : 'Saldo'}<input class="n" name="amount" value="${fmtIn(c.amount)}" inputmode="decimal" required>${moves ? `<span class="hint">más ${moves} movimiento${moves > 1 ? 's' : ''}: saldo actual ${money(cashBalance(s, c), c.ccy)}</span>` : ''}</label>
       <label class="f">Al día<input type="date" name="date" value="${c.date || today()}"></label>
       <p class="small muted s4">Dólares en un banco o broker argentino: USD MEP. Dólares afuera (broker del exterior, cuenta en EE.UU.) o stablecoins: USD CCL.</p>
     </div>`,
@@ -531,6 +540,66 @@ export function cashForm(existing) {
       else s.cash.push({ id: uid(), ...data });
     },
   });
+}
+
+// Ingreso o egreso de una cuenta de efectivo (salario, transferencia, gasto…)
+export function cashMoveForm(existing, preset = {}) {
+  const s = app.state;
+  const acc0 = existing ? s.cash.find((c) => c.id === existing.cashId) : s.cash.find((c) => c.id === preset.cashId);
+  const m = existing || { kind: 'IN', sub: 'SALARY', date: preset.date || today() };
+  const pid0 = acc0?.pid || preset.pid || defaultPid();
+  const accOptions = (pid, sel) => s.cash.filter((c) => c.pid === pid)
+    .map((c) => opt(c.id, `${c.label || 'Saldo'} · ${CCY_LABEL[c.ccy]}`, sel)).join('') + opt('__new', '+ Cuenta nueva', sel);
+  const firstAcc = (pid) => s.cash.find((c) => c.pid === pid)?.id || '__new';
+  const body = `<div class="form">
+    <label class="f s2">Cartera / entidad<select name="pid" ${existing ? 'disabled' : ''}>${pfOptions(pid0)}</select></label>
+    <label class="f s2">Cuenta<select name="cashId" ${existing ? 'disabled' : ''}>${accOptions(pid0, acc0?.id || firstAcc(pid0))}</select></label>
+    <label class="f s2" data-new>Nombre de la cuenta<input name="label" placeholder="Caja de ahorro, efectivo en pesos, USDT…"></label>
+    <label class="f s2" data-new>Moneda<select name="ccy">${ccyOptions('ARS')}</select></label>
+    <label class="f">Movimiento<select name="kind">${Object.entries(CASH_MOVE_KINDS).map(([k, l]) => opt(k, l, m.kind)).join('')}</select></label>
+    <label class="f">Concepto<select name="sub">${Object.entries(CASH_CONCEPTS).map(([k, l]) => opt(k, l, m.sub)).join('')}</select></label>
+    <label class="f">Fecha<input type="date" name="date" value="${m.date}"></label>
+    <label class="f">Importe<input class="n" name="amount" value="${fmtIn(m.amount)}" inputmode="decimal" required><span class="hint" id="cmccy"></span></label>
+    <label class="f s4">Nota<input name="note" value="${esc(m.note || '')}"></label>
+  </div>`;
+  const form = openModal({
+    title: existing ? 'Editar movimiento de efectivo' : 'Movimiento de efectivo',
+    body,
+    left: existing ? '<button type="button" class="danger" data-x="del">Borrar</button>' : '',
+    onSave: (f) => {
+      const amount = Math.abs(nval(f, 'amount'));
+      if (!(amount > 0)) throw new Error('Falta el importe');
+      let cashId = existing?.cashId || val(f, 'cashId');
+      if (cashId === '__new') {
+        const pid = val(f, 'pid');
+        if (!pid) throw new Error('Primero creá una cartera');
+        const acc = { id: uid(), pid, label: val(f, 'label').trim(), ccy: val(f, 'ccy'), amount: 0, date: val(f, 'date') || today() };
+        s.cash.push(acc);
+        cashId = acc.id;
+      }
+      const data = { cashId, kind: val(f, 'kind'), sub: val(f, 'sub'), date: val(f, 'date') || today(), amount, note: val(f, 'note').trim() };
+      if (existing) Object.assign(existing, data);
+      else s.cashMoves.push({ id: uid(), ...data });
+      toast(existing ? 'Movimiento actualizado' : 'Movimiento agregado (pestaña Efectivo)');
+    },
+  });
+  const sync = () => {
+    const id = existing?.cashId || val(form, 'cashId');
+    form.querySelectorAll('[data-new]').forEach((el) => { el.style.display = id === '__new' ? '' : 'none'; });
+    const acc = s.cash.find((c) => c.id === id);
+    $(form, '#cmccy').textContent = CCY_LABEL[acc ? acc.ccy : val(form, 'ccy')];
+  };
+  form.addEventListener('change', (e) => {
+    if (e.target.name === 'pid') $(form, '[name="cashId"]').innerHTML = accOptions(val(form, 'pid'), firstAcc(val(form, 'pid')));
+    if (e.target.name === 'kind') $(form, '[name="sub"]').value = val(form, 'kind') === 'IN' ? 'SALARY' : 'EXPENSE';
+    sync();
+  });
+  form.querySelector('[data-x="del"]')?.addEventListener('click', async () => {
+    if (!await confirmDialog({ title: 'Borrar movimiento', message: '¿Borrar este movimiento de efectivo?' })) return;
+    s.cashMoves = s.cashMoves.filter((x) => x.id !== existing.id);
+    document.getElementById('modal').close(); app.commit();
+  });
+  sync();
 }
 
 // ── Cobros ────────────────────────────────────────────────────────────────

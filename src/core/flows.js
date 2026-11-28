@@ -1,7 +1,7 @@
 // Agenda de cobros: dividendos, cupones de ONs/bonos, amortizaciones y
 // vencimientos de letras, más los vencimientos de opciones abiertas.
 import { runLedger } from './ledger.js';
-import { TYPES, isDeposit, depositFactor, depositMaturity } from './model.js';
+import { TYPES, isDeposit, depositFactor, depositMaturity, today } from './model.js';
 import { cedearRatio } from './valuation.js';
 
 // Cuánto se cobra por unidad que se tiene.
@@ -55,4 +55,25 @@ export function optionExpiries(state, positions) {
     out.push({ pos, inst, date: inst.option.expiry });
   }
   return out.sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+
+// Opciones que siguen abiertas después de su vencimiento: hay que preguntar cómo terminaron.
+// El día del vencimiento todavía se pueden cerrar, así que cuentan desde el día siguiente.
+export function expiredOptions(state, positions, asOf = today()) {
+  return optionExpiries(state, positions).filter((e) => e.date && e.date < asOf);
+}
+
+// Operación con el subyacente al ejercer o ser asignado, al strike:
+//   call comprado / put lanzado  -> compra de acciones
+//   put comprado / call lanzado  -> venta de acciones
+export function exerciseTrade(pos, inst) {
+  const o = inst.option;
+  const long = pos.qty > 0;
+  return {
+    kind: long === (o.right === 'C') ? 'BUY' : 'SELL',
+    symbol: o.underlying,
+    qty: Math.abs(pos.qty) * (Number(o.multiplier) || 100),
+    price: Number(o.strike),
+    date: o.expiry,
+  };
 }

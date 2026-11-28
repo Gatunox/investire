@@ -1,7 +1,7 @@
 // Persistencia 100% local (localStorage del navegador). Nada sale de la máquina.
 // Con PIN configurado, lo guardado es un sobre cifrado (ver crypto.js) y la
 // clave sólo vive en memoria mientras la sesión está abierta.
-import { emptyState, today } from './model.js';
+import { emptyState, today, cashBalance } from './model.js';
 import { isEnvelope, encryptText, decryptEnvelope, newSession } from './crypto.js';
 
 const KEY = 'investire:v1';
@@ -124,7 +124,7 @@ export function takeSnapshot(state) {
   state.snapshots[d] = {
     fx: { mep: state.quotes.fx.mep, ccl: state.quotes.fx.ccl },
     prices,
-    cash: state.cash.map((c) => ({ pid: c.pid, ccy: c.ccy, amount: c.amount, label: c.label })),
+    cash: state.cash.map((c) => ({ pid: c.pid, ccy: c.ccy, amount: cashBalance(state, c), label: c.label })),
   };
   const dates = Object.keys(state.snapshots).sort();
   const lastOfYear = new Set();

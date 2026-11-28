@@ -1,10 +1,10 @@
 // Vistas: cada pestaña es una función que devuelve HTML a partir del estado.
-import { isDeposit, depositMaturity, cryptoClass, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor } from '../core/model.js';
+import { isDeposit, depositMaturity, cryptoClass, CASH_CONCEPTS, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor } from '../core/model.js';
 import { SOURCES, market } from '../core/quotes.js';
-import { TX_KINDS, sortTxs } from '../core/ledger.js';
+import { kindLabel, sortTxs } from '../core/ledger.js';
 import { cedearRatio, estimateRatio } from '../core/valuation.js';
 import { resolveCcy, ZERO, add } from '../core/fx.js';
-import { expandFlows, optionExpiries, depositMaturities } from '../core/flows.js';
+import { expandFlows, optionExpiries, expiredOptions, depositMaturities } from '../core/flows.js';
 import { buildReport } from '../core/report.js';
 import { effectiveFeePct } from '../core/fees.js';
 import { money, signed, pct, num, qty, cls, date, ago, esc } from './fmt.js';
@@ -32,7 +32,7 @@ function availableTabs(app, c) {
   const all = !c.pids;
   const pfs = s.portfolios.filter((p) => all || c.pids.has(p.id));
   const show = {
-    efectivo: all || c.cash.length > 0 || pfs.some((p) => p.kind === 'bank' || p.kind === 'wallet'),
+    efectivo: all || c.cash.length > 0 || pfs.some((p) => p.kind === 'bank' || p.kind === 'wallet' || p.kind === 'custody'),
     cobros: [...c.positions.values()].some((p) => Math.abs(p.qty) > 1e-9 && PAYING.has(s.instruments[p.key]?.type))
       || expandFlows(s, c.pids).some((f) => f.parts.length),
   };
@@ -236,8 +236,15 @@ function tabResumen(app, c) {
   return `${banners(c)}<div class="grid ${ui.cols === 2 ? 'g2' : ''}">${html}</div>`;
 }
 
+// Botones para indicar cómo terminó una opción vencida que sigue abierta
+const expiryButtons = (e) => `<button data-act="opt-otm" data-id="${esc(e.pos.id)}">Venció sin ejercer (OTM)</button> <button data-act="opt-exercise" data-id="${esc(e.pos.id)}">Se ejerció / asignó (ITM)</button>`;
+
 function banners(c) {
   const out = [];
+  for (const e of expiredOptions(APP.state, c.positions)) {
+    out.push(`<div class="note w" style="margin-bottom:14px"><b>${esc(label(e.inst))}</b> venció el ${date(e.date)} y sigue abierta (${qty(e.pos.qty)} contr.). ¿Cómo terminó?
+      <div class="toolbar" style="margin-top:8px">${expiryButtons(e)}</div></div>`);
+  }
   if (!c.fx) out.push(`<div class="note w" style="margin-bottom:14px">No hay tipo de cambio: no se pueden mostrar las tres monedas. <a href="#" data-act="settings-open" data-sec="cotizaciones">Actualizá las cotizaciones o cargá el MEP y CCL a mano</a>.</div>`);
   const miss = c.totals.missing;
   if (miss.length) {
@@ -391,7 +398,7 @@ function tabOperaciones(app, c) {
         const inst = s.instruments[t.key];
         if (!inst) return '';
         const uf = unitFactor(inst);
-        const kind = t.kind === 'INCOME' ? FLOW_TYPES[t.sub] || 'Cobro' : TX_KINDS[t.kind];
+        const kind = t.kind === 'INCOME' ? FLOW_TYPES[t.sub] || 'Cobro' : kindLabel(t);
         const total = t.kind === 'INCOME' ? Number(t.amount) : t.qty * t.price * uf + (t.kind === 'BUY' ? 1 : -1) * (Number(t.fee) || 0);
         return `<tr>
           <td>${date(t.date)}</td><td>${esc(pfName(t.pid))}</td>
@@ -416,16 +423,32 @@ function tabEfectivo(app, c) {
   const tot = c.totals.cash;
   return `<div class="grid g3">${CCYS.map((k) => `<div class="card kpi"><div class="lbl">Efectivo en ${CCY_LABEL[k]}</div><div class="big">${money(tot[k], k)}</div></div>`).join('')}</div>
   <div class="card" style="margin-top:14px">
-    <div class="card-head"><h2>Saldos</h2><span class="spacer"></span><button class="primary" data-act="cash-new">+ Agregar saldo</button></div>
-    <p class="small muted" style="margin-bottom:10px">Cargá el saldo actual de cada cuenta, caja de ahorro o billetera (pesos o dólares). Las compras no descuentan del efectivo automáticamente: actualizá el saldo cuando cambie.</p>
+    <div class="card-head"><h2>Saldos</h2><span class="spacer"></span><button data-act="cash-new">+ Cuenta</button><button class="primary" data-act="cash-move-new">+ Ingreso / egreso</button></div>
+    <p class="small muted" style="margin-bottom:10px">Cada cuenta, caja de ahorro, billetera o caja fuerte tiene un saldo inicial; los ingresos (salario, transferencias) y egresos (gastos, retiros) lo actualizan. Las compras de activos no descuentan del efectivo automáticamente.</p>
     ${pfs.map((p) => {
       const items = c.cash.filter((x) => x.item.pid === p.id);
       return `<h3>${esc(p.name)} <span class="muted small">${PORTFOLIO_KINDS[p.kind] || ''}</span></h3>
       ${items.length ? `<div class="tbl-wrap"><table><thead><tr><th>Cuenta</th><th class="n">Saldo</th>${CCYS.map((k) => `<th class="n">${CCY_LABEL[k]}</th>`).join('')}<th>Actualizado</th><th></th></tr></thead><tbody>
-        ${items.map((x) => `<tr class="click" data-act="cash-edit" data-id="${x.item.id}"><td><b>${esc(x.item.label || 'Saldo')}</b></td><td class="n">${money(x.item.amount, x.item.ccy)} <span class="badge">${CCY_LABEL[x.item.ccy]}</span></td>${CCYS.map((k) => `<td class="n">${money(x.value[k], k)}</td>`).join('')}<td class="small muted">${date(x.item.date)}</td><td><button class="ghost" data-act="cash-del" data-id="${x.item.id}">✕</button></td></tr>`).join('')}
+        ${items.map((x) => `<tr class="click" data-act="cash-edit" data-id="${x.item.id}"><td><b>${esc(x.item.label || 'Saldo')}</b></td><td class="n">${money(x.balance, x.item.ccy)} <span class="badge">${CCY_LABEL[x.item.ccy]}</span></td>${CCYS.map((k) => `<td class="n">${money(x.value[k], k)}</td>`).join('')}<td class="small muted">${date(x.item.date)}</td><td><button class="ghost" data-act="cash-del" data-id="${x.item.id}">✕</button></td></tr>`).join('')}
       </tbody></table></div>` : '<p class="faint small">Sin saldos.</p>'}`;
     }).join('')}
-  </div>`;
+  </div>
+  ${cashMovesCard(s, c)}`;
+}
+
+function cashMovesCard(s, c) {
+  const accs = new Map(c.cash.map((x) => [x.item.id, x.item]));
+  const moves = (s.cashMoves || []).filter((m) => accs.has(m.cashId)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  if (!moves.length) return '';
+  return `<div class="card"><h2>Movimientos</h2><div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Cuenta</th><th>Concepto</th><th class="n">Importe</th><th>Nota</th></tr></thead><tbody>
+    ${moves.map((m) => {
+      const a = accs.get(m.cashId);
+      const pf = s.portfolios.find((p) => p.id === a.pid)?.name || '';
+      const v = (m.kind === 'OUT' ? -1 : 1) * m.amount;
+      return `<tr class="click" data-act="cash-move-edit" data-id="${m.id}"><td>${date(m.date)}</td><td>${esc(pf)} · ${esc(a.label || 'Saldo')}</td><td>${CASH_CONCEPTS[m.sub] || ''}</td>
+        <td class="n ${v < 0 ? 'neg' : 'pos'}">${v < 0 ? '−' : '+'}${money(Math.abs(v), a.ccy)}</td><td class="small muted">${esc(m.note || '')}</td></tr>`;
+    }).join('')}
+  </tbody></table></div></div>`;
 }
 
 // ── Cobros ────────────────────────────────────────────────────────────────
@@ -460,9 +483,9 @@ function tabCobros(app, c) {
       <td style="white-space:nowrap">${d.date <= t ? `<button data-act="dep-collect" data-id="${esc(d.pos.id)}">Registrar cobro</button> <button data-act="dep-collect" data-renew="1" data-id="${esc(d.pos.id)}">Cobrar y renovar</button>` : ''}</td></tr>`).join('')}
   </tbody></table></div></div>` : ''}
   ${exp.length ? `<div class="card"><h2>Vencimientos de opciones abiertas</h2><div class="tbl-wrap"><table><thead><tr><th>Vence</th><th>Opción</th><th class="n">Contratos</th><th>Cartera</th><th></th></tr></thead><tbody>
-    ${exp.map((e) => `<tr><td>${date(e.date)} ${e.date < t ? '<span class="badge warn">vencida</span>' : ''}</td><td><b>${esc(label(e.inst))}</b></td><td class="n">${qty(e.pos.qty)}</td><td>${esc(s.portfolios.find((p) => p.id === e.pos.pid)?.name || '')}</td>
-      <td>${e.date <= t ? `<button data-act="opt-expire" data-id="${esc(e.pos.id)}">Venció sin valor</button>` : ''}</td></tr>`).join('')}
-  </tbody></table></div></div>` : ''}
+    ${exp.map((e) => `<tr><td>${date(e.date)} ${e.date === t ? '<span class="badge warn">vence hoy</span>' : e.date < t ? '<span class="badge warn">vencida</span>' : ''}</td><td><b>${esc(label(e.inst))}</b></td><td class="n">${qty(e.pos.qty)}</td><td>${esc(s.portfolios.find((p) => p.id === e.pos.pid)?.name || '')}</td>
+      <td style="white-space:nowrap">${e.date < t ? expiryButtons(e) : ''}</td></tr>`).join('')}
+  </tbody></table></div><p class="faint small" style="margin-top:10px">Si la cerrás o la rolleás, cargá la compra o venta. Si llega abierta al vencimiento, desde el día siguiente la app pregunta cómo terminó: OTM vence sin ejercer; ITM se ejerce o asigna al strike (compra con call comprado o put lanzado, venta con put comprado o call lanzado).</p></div>` : ''}
   ${done.length ? `<div class="card"><h2>Cobrados</h2><div class="tbl-wrap"><table>${head}<tbody>${done.map(row).join('')}</tbody></table></div></div>` : ''}`;
 }
 

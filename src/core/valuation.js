@@ -1,7 +1,7 @@
 // Valuación de posiciones y efectivo con las cotizaciones actuales (o de una
 // foto histórica para el reporte anual).
 import { conv, add, sub, ZERO, resolveCcy } from './fx.js';
-import { quoteFactor, unitFactor, CEDEAR_RATIOS, isDeposit, depositFactor, depositMaturity, today } from './model.js';
+import { quoteFactor, unitFactor, CEDEAR_RATIOS, isDeposit, depositFactor, depositMaturity, today, cashBalance } from './model.js';
 
 // prices: { key: { price, ccy, pct?, ts?, src? } }   fx: { mep, ccl }
 // asOf: fecha de valuación (plazos fijos y cauciones devengan hasta ese día)
@@ -38,7 +38,10 @@ function pctOf(pnl, basis) {
 export function valueCash(state, pids, fx) {
   return state.cash
     .filter((c) => !pids || pids.has(c.pid))
-    .map((c) => ({ item: c, value: conv(c.amount, c.ccy, fx) }));
+    .map((c) => {
+      const balance = cashBalance(state, c);
+      return { item: c, balance, value: conv(balance, c.ccy, fx) };
+    });
 }
 
 export function sumBy(rows, field) {

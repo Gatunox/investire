@@ -1,6 +1,6 @@
 // Reporte anual: compras, ventas, cobros, altas/bajas y tenencia al 31/12
 // con ganancia realizada (en el año) y no realizada (al cierre).
-import { today } from './model.js';
+import { today, cashBalance } from './model.js';
 import { runLedger } from './ledger.js';
 import { valuePositions, sumBy } from './valuation.js';
 import { add, conv, ZERO } from './fx.js';
@@ -55,7 +55,7 @@ export function buildReport(state, year, pids, current) {
   const unrealized = sumBy(holdings, 'pnl');
   const missing = holdings.filter((r) => !r.value);
 
-  const cashItems = (basis.cash || state.cash).filter((c) => !pids || pids.has(c.pid));
+  const cashItems = (basis.cash || state.cash.map((c) => ({ ...c, amount: cashBalance(state, c) }))).filter((c) => !pids || pids.has(c.pid));
   const cash = cashItems.reduce((a, c) => add(a, conv(c.amount, c.ccy, basis.fx)), { ...ZERO });
 
   return {
