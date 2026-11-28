@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyState, instrumentKey, goldFineOz, quoteFactor, depositFactor, depositMaturity, cryptoClass, cashBalance } from '../src/core/model.js';
+import { emptyState, instrumentKey, goldFineOz, quoteFactor, depositFactor, depositMaturity, cryptoClass, cashBalance, cashAccountFor } from '../src/core/model.js';
 import { conv, rateAt } from '../src/core/fx.js';
 import { runLedger, avgPrice } from '../src/core/ledger.js';
 import { valuePositions, valueCash, mergeByInstrument, estimateRatio } from '../src/core/valuation.js';
@@ -290,4 +290,20 @@ test('efectivo: saldo inicial más ingresos menos egresos', () => {
   assert.equal(v[0].balance, 1300);
   close(v[0].value.ARS, 1300000);
   close(valueCash(s, null, { mep: 1000, ccl: 1100 })[1].value.MEP, 2000);
+});
+
+test('efectivo: compras descuentan, ventas y cobros suman (sólo operaciones ligadas a la cuenta)', () => {
+  const { s, add } = setup();
+  const k = add('STOCK_US', 'KO');
+  const b = add('BOND', 'AL30');
+  const cid = cashAccountFor(s, 'p2', 'CCL', '2026-01-01');
+  assert.equal(cashAccountFor(s, 'p2', 'CCL'), cid); // reutiliza la cuenta de esa moneda
+  const acc = s.cash.find((c) => c.id === cid);
+  acc.amount = 10000;
+  s.txs.push(tx({ pid: 'p2', date: '2026-02-01', kind: 'BUY', key: k, qty: 10, price: 60, ccy: 'CCL', fee: 1, cashId: cid }));
+  s.txs.push(tx({ pid: 'p2', date: '2026-03-01', kind: 'SELL', key: k, qty: 4, price: 70, ccy: 'CCL', fee: 1, cashId: cid }));
+  s.txs.push(tx({ pid: 'p2', date: '2026-03-15', kind: 'INCOME', sub: 'DIV', key: k, amount: 3, ccy: 'CCL', cashId: cid }));
+  s.txs.push(tx({ pid: 'p2', date: '2026-04-01', kind: 'BUY', key: b, qty: 1000, price: 50, ccy: 'CCL', fee: 0, cashId: cid })); // cada 100 VN
+  s.txs.push(tx({ pid: 'p2', date: '2026-04-02', kind: 'BUY', key: k, qty: 1, price: 60, ccy: 'CCL', fee: 0 })); // sin cuenta: no mueve
+  close(cashBalance(s, acc), 10000 - 601 + 279 + 3 - 500);
 });

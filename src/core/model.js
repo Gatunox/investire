@@ -42,8 +42,32 @@ export const CASH_CONCEPTS = {
   EXPENSE: 'Gasto', INTEREST: 'Intereses', OTHER: 'Otro',
 };
 
+// Saldo = saldo inicial + ingresos − egresos + lo que mueven las operaciones ligadas a la cuenta
+// (compras descuentan, ventas y cobros suman). Las operaciones sin cashId no tocan el efectivo.
 export function cashBalance(state, item) {
-  return (state.cashMoves || []).reduce((a, m) => (m.cashId === item.id ? a + (m.kind === 'OUT' ? -1 : 1) * (Number(m.amount) || 0) : a), Number(item.amount) || 0);
+  const moves = (state.cashMoves || []).reduce((a, m) => (m.cashId === item.id ? a + (m.kind === 'OUT' ? -1 : 1) * (Number(m.amount) || 0) : a), 0);
+  const trades = (state.txs || []).reduce((a, t) => (t.cashId === item.id ? a + txCashAmount(state, t) : a), 0);
+  return (Number(item.amount) || 0) + moves + trades;
+}
+
+// Efectivo que mueve una operación, en su moneda: compra = −(bruto + comisión), venta = bruto − comisión, cobro = importe
+export function txCashAmount(state, tx) {
+  if (tx.kind === 'INCOME') return Number(tx.amount) || 0;
+  if (tx.kind !== 'BUY' && tx.kind !== 'SELL') return 0;
+  const inst = state.instruments[tx.key];
+  if (!inst) return 0;
+  const gross = Math.abs(Number(tx.qty) || 0) * (Number(tx.price) || 0) * unitFactor(inst);
+  const fee = Number(tx.fee) || 0;
+  return tx.kind === 'BUY' ? -(gross + fee) : gross - fee;
+}
+
+// Cuenta de efectivo de una cartera en una moneda; si no hay, la crea ("Disponible …")
+export function cashAccountFor(state, pid, ccy, date = today()) {
+  const acc = state.cash.find((c) => c.pid === pid && c.ccy === ccy);
+  if (acc) return acc.id;
+  const id = uid();
+  state.cash.push({ id, pid, label: `Disponible ${CCY_LABEL[ccy]}`, ccy, amount: 0, date });
+  return id;
 }
 
 export const GRAMS_PER_OZ = 31.1034768;

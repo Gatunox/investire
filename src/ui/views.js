@@ -1,5 +1,5 @@
 // Vistas: cada pestaña es una función que devuelve HTML a partir del estado.
-import { isDeposit, depositMaturity, cryptoClass, CASH_CONCEPTS, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor } from '../core/model.js';
+import { isDeposit, depositMaturity, cryptoClass, CASH_CONCEPTS, txCashAmount, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor } from '../core/model.js';
 import { SOURCES, market } from '../core/quotes.js';
 import { kindLabel, sortTxs } from '../core/ledger.js';
 import { cedearRatio, estimateRatio } from '../core/valuation.js';
@@ -424,7 +424,7 @@ function tabEfectivo(app, c) {
   return `<div class="grid g3">${CCYS.map((k) => `<div class="card kpi"><div class="lbl">Efectivo en ${CCY_LABEL[k]}</div><div class="big">${money(tot[k], k)}</div></div>`).join('')}</div>
   <div class="card" style="margin-top:14px">
     <div class="card-head"><h2>Saldos</h2><span class="spacer"></span><button data-act="cash-new">+ Cuenta</button><button class="primary" data-act="cash-move-new">+ Ingreso / egreso</button></div>
-    <p class="small muted" style="margin-bottom:10px">Cada cuenta, caja de ahorro, billetera o caja fuerte tiene un saldo inicial; los ingresos (salario, transferencias) y egresos (gastos, retiros) lo actualizan. Las compras de activos no descuentan del efectivo automáticamente.</p>
+    <p class="small muted" style="margin-bottom:10px">Cada cuenta, caja de ahorro, billetera o caja fuerte tiene un saldo inicial; los ingresos (salario, transferencias), egresos (gastos, retiros), compras (descuentan) y ventas o cobros (suman) lo actualizan. Cada operación elige su cuenta en el campo Efectivo; las cargadas antes de esto no mueven el saldo.</p>
     ${pfs.map((p) => {
       const items = c.cash.filter((x) => x.item.pid === p.id);
       return `<h3>${esc(p.name)} <span class="muted small">${PORTFOLIO_KINDS[p.kind] || ''}</span></h3>
@@ -438,14 +438,21 @@ function tabEfectivo(app, c) {
 
 function cashMovesCard(s, c) {
   const accs = new Map(c.cash.map((x) => [x.item.id, x.item]));
-  const moves = (s.cashMoves || []).filter((m) => accs.has(m.cashId)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+  // movimientos manuales + operaciones ligadas a una cuenta (compras, ventas, cobros)
+  const moves = [
+    ...(s.cashMoves || []).filter((m) => accs.has(m.cashId)).map((m) => ({ ...m, v: (m.kind === 'OUT' ? -1 : 1) * m.amount, what: CASH_CONCEPTS[m.sub] || '', act: 'cash-move-edit' })),
+    ...s.txs.filter((t) => accs.has(t.cashId) && s.instruments[t.key]).map((t) => ({
+      id: t.id, cashId: t.cashId, date: t.date, note: t.note, v: txCashAmount(s, t), act: 'tx-edit',
+      what: `${t.kind === 'INCOME' ? FLOW_TYPES[t.sub] || 'Cobro' : kindLabel(t)} · ${label(s.instruments[t.key])}`,
+    })),
+  ].filter((m) => m.v).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   if (!moves.length) return '';
   return `<div class="card"><h2>Movimientos</h2><div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Cuenta</th><th>Concepto</th><th class="n">Importe</th><th>Nota</th></tr></thead><tbody>
     ${moves.map((m) => {
       const a = accs.get(m.cashId);
       const pf = s.portfolios.find((p) => p.id === a.pid)?.name || '';
-      const v = (m.kind === 'OUT' ? -1 : 1) * m.amount;
-      return `<tr class="click" data-act="cash-move-edit" data-id="${m.id}"><td>${date(m.date)}</td><td>${esc(pf)} · ${esc(a.label || 'Saldo')}</td><td>${CASH_CONCEPTS[m.sub] || ''}</td>
+      const v = m.v;
+      return `<tr class="click" data-act="${m.act}" data-id="${m.id}"><td>${date(m.date)}</td><td>${esc(pf)} · ${esc(a.label || 'Saldo')}</td><td>${esc(m.what)}</td>
         <td class="n ${v < 0 ? 'neg' : 'pos'}">${v < 0 ? '−' : '+'}${money(Math.abs(v), a.ccy)}</td><td class="small muted">${esc(m.note || '')}</td></tr>`;
     }).join('')}
   </tbody></table></div></div>`;

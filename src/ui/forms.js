@@ -1,6 +1,6 @@
 // Diálogos: alta/edición de operaciones, instrumentos, carteras, efectivo, cobros.
 import { isDeposit, depositMaturity, depositFactor, TYPES, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, FEE_PRESETS, CEDEAR_RATIOS, CRYPTO_IDS,
-  instrumentKey, unitFactor, uid, today, goldFineOz, CASH_MOVE_KINDS, CASH_CONCEPTS, cashBalance } from '../core/model.js';
+  instrumentKey, unitFactor, uid, today, goldFineOz, CASH_MOVE_KINDS, CASH_CONCEPTS, cashBalance, cashAccountFor } from '../core/model.js';
 import { calcFee, inferFee, effectiveFeePct } from '../core/fees.js';
 import { market, fxAt, ensureFxHistory, arQuote, cgId } from '../core/quotes.js';
 import { runLedger, sortTxs, TX_KINDS, kindLabel } from '../core/ledger.js';
@@ -154,6 +154,7 @@ export function txForm(existing, preset = {}) {
     <label class="f" data-show="INCOME">Concepto<select name="sub">${['DIV', 'COUPON', 'AMORT', 'OTHER'].map((k) => opt(k, FLOW_TYPES[k], t.sub || 'DIV')).join('')}</select></label>
     <label class="f" data-show="INCOME">Importe cobrado<input class="n" name="amount" value="${fmtIn(t.amount)}" inputmode="decimal"></label>
     <label class="f">Moneda<select name="ccy">${ccyOptions(t.ccy || preset.ccy || '')}</select></label>
+    <label class="f s2" data-show="!EXPIRE">Efectivo<select name="cashId"></select><span class="hint" id="cashhint">compras descuentan; ventas y cobros suman</span></label>
 
     <fieldset data-show="!INCOME,!EXPIRE,!PF"><legend>Comisión</legend>
       <label class="f">Comisión total<input class="n" name="fee" value="${fmtIn(t.fee)}" inputmode="decimal"><span class="hint" id="feehint"></span></label>
@@ -186,6 +187,18 @@ function bindTxForm(f, existing, inst0, preset = {}) {
   let autoFee = !existing;
   let ccyTouched = !!existing || !!preset.ccy;
   let fxTouched = !!existing;
+  let cashSel = existing ? existing.cashId || '' : null; // null = automático (la cuenta de la moneda)
+
+  // Cuentas de efectivo de la cartera en la moneda de la operación
+  function cashOptions() {
+    const pid = val(f, 'pid'), ccy = val(f, 'ccy');
+    const accs = s.cash.filter((c) => c.pid === pid && c.ccy === ccy);
+    let sel = cashSel ?? (accs[0]?.id || '__new');
+    if (sel && sel !== '__new' && !accs.some((c) => c.id === sel)) sel = accs[0]?.id || '__new';
+    $(f, '[name="cashId"]').innerHTML = accs.map((c) => opt(c.id, `${c.label || 'Saldo'} (${money(cashBalance(s, c), c.ccy)})`, sel)).join('')
+      + (accs.length ? '' : opt('__new', `Crear "Disponible ${CCY_LABEL[ccy]}"`, sel))
+      + opt('', 'No mover efectivo', sel);
+  }
 
   const curType = () => inst0?.type || val(f, 'type');
   const curPf = () => s.portfolios.find((p) => p.id === val(f, 'pid'));
@@ -326,12 +339,14 @@ function bindTxForm(f, existing, inst0, preset = {}) {
     }
     if (n === 'kind') visibility();
     if (n === 'pid') defaultCcy();
+    if (n === 'cashId') cashSel = val(f, 'cashId');
+    if (n === 'pid' || n === 'ccy' || n === 'type') cashOptions();
     if (n === 'autofee') autoFee = e.target.checked;
     if (n === 'date') onDate();
     if (n === 'g_unit' || n === 'g_fine') hints();
     calc();
   });
-  visibility(); defaultCcy(); hints(); calc();
+  visibility(); defaultCcy(); hints(); cashOptions(); calc();
   if (!existing && val(f, 'date') !== today()) onDate();
 }
 
@@ -401,6 +416,8 @@ function saveTx(f, existing, inst0) {
     if (kind !== 'EXPIRE' && !Number.isFinite(tx.price)) throw new Error('Falta el precio');
     if (kind === 'EXPIRE' && existing?.sub) tx.sub = existing.sub;
   }
+  const cid = val(f, 'cashId');
+  if (kind !== 'EXPIRE' && cid) tx.cashId = cid === '__new' ? cashAccountFor(s, pid, tx.ccy, tx.date) : cid;
   if (existing) s.txs[s.txs.findIndex((x) => x.id === existing.id)] = tx;
   else s.txs.push(tx);
   // precio inicial: el de mercado si ya está descargado; si no, el de la operación
@@ -681,9 +698,9 @@ export function receiveForm(flowId) {
         ids.push(id);
         if (isMat) {
           const price = amount / (p.qty * unitFactor(f.inst));
-          s.txs.push({ id, pid: p.pid, kind: 'SELL', key: f.inst.key, date: d, qty: p.qty, price, fee: 0, ccy: f.flow.ccy, fx: fxr, note: 'Vencimiento' });
+          s.txs.push({ id, pid: p.pid, kind: 'SELL', key: f.inst.key, date: d, qty: p.qty, price, fee: 0, ccy: f.flow.ccy, fx: fxr, note: 'Vencimiento', cashId: cashAccountFor(s, p.pid, f.flow.ccy, d) });
         } else {
-          s.txs.push({ id, pid: p.pid, kind: 'INCOME', sub: f.flow.type === 'OTHER' ? 'OTHER' : f.flow.type, key: f.inst.key, date: d, amount, ccy: f.flow.ccy, fx: fxr, note: '' });
+          s.txs.push({ id, pid: p.pid, kind: 'INCOME', sub: f.flow.type === 'OTHER' ? 'OTHER' : f.flow.type, key: f.inst.key, date: d, amount, ccy: f.flow.ccy, fx: fxr, note: '', cashId: cashAccountFor(s, p.pid, f.flow.ccy, d) });
         }
       });
       f.flow.status = 'received';

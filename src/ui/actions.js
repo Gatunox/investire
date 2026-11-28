@@ -1,7 +1,7 @@
 // Acciones de la UI (data-act para clicks, data-change para cambios).
 import { app, toast, refreshQuotes, schedule, clearThemeOverride, lockNow } from '../main.js';
 import { wipe } from '../core/store.js';
-import { isDeposit, depositMaturity, depositFactor, emptyState, uid, today, instrumentKey, defaultUI, TYPES, CCY_LABEL, CCYS, FLOW_TYPES } from '../core/model.js';
+import { isDeposit, depositMaturity, depositFactor, emptyState, uid, cashAccountFor, today, instrumentKey, defaultUI, TYPES, CCY_LABEL, CCYS, FLOW_TYPES } from '../core/model.js';
 import { exportJSON, importJSON } from '../core/store.js';
 import { buildReport } from '../core/report.js';
 import { sortTxs, kindLabel, runLedger } from '../core/ledger.js';
@@ -120,6 +120,7 @@ export const actions = {
     if (!await confirmDialog({ title: 'Borrar cuenta', message: `¿Borrar esta cuenta${n ? ` y sus ${n} movimientos` : ''}?` })) return;
     app.state.cash = app.state.cash.filter((c) => c.id !== el.dataset.id);
     app.state.cashMoves = app.state.cashMoves.filter((m) => m.cashId !== el.dataset.id);
+    for (const t of app.state.txs) if (t.cashId === el.dataset.id) delete t.cashId;
     app.commit();
   },
 
@@ -157,7 +158,7 @@ export const actions = {
     if (!await confirmDialog({ title: renew ? 'Cobrar y renovar' : 'Registrar cobro', message: `Se registra el cobro de ${label(inst)}: ${money(amount, ccy)} (capital + intereses) el ${due.split('-').reverse().join('/')}.${renew ? ' Después se abre una nueva colocación por ese monto.' : ''}`, ok: 'Registrar', danger: false })) return;
     const cur = app.fx();
     const fx = fxAt(due, s.settings.fxSide) || (cur ? { mep: cur.mep, ccl: cur.ccl } : null);
-    s.txs.push({ id: uid(), pid, kind: 'SELL', key, date: due, qty: pos.qty, price: factor, fee: 0, ccy, fx, note: 'Vencimiento' });
+    s.txs.push({ id: uid(), pid, kind: 'SELL', key, date: due, qty: pos.qty, price: factor, fee: 0, ccy, fx, note: 'Vencimiento', cashId: cashAccountFor(s, pid, ccy, due) });
     app.commit();
     if (renew) txForm(null, { pid, type: inst.type, qty: Math.round(amount * 100) / 100, name: inst.name, date: due, deposit: { tna: inst.deposit.tna, days: inst.deposit.days } });
     else toast('Cobro registrado');
