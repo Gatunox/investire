@@ -31,9 +31,19 @@ export const actions = {
   // ── panel de configuración ──
   'settings-open'(el) {
     app.view.settings = true;
+    const ui = app.state.settings.ui;
+    if (el.dataset.sec && ui.collapsed?.includes(el.dataset.sec)) { ui.collapsed = ui.collapsed.filter((x) => x !== el.dataset.sec); app.commit(); }
     app.render();
     const sec = el.dataset.sec && document.getElementById('sec-' + el.dataset.sec);
     if (sec) sec.scrollIntoView({ block: 'start' });
+  },
+  'sec-toggle'(el) {
+    const ui = app.state.settings.ui;
+    const id = el.dataset.sec;
+    const set = new Set(ui.collapsed || []);
+    if (set.has(id)) set.delete(id); else set.add(id);
+    ui.collapsed = [...set];
+    app.commit();
   },
   'settings-close'() { app.view.settings = false; app.render(); },
   'ui-set'(el) {

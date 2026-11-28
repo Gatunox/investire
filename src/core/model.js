@@ -105,6 +105,7 @@ export function defaultUI() {
     width: 'full',          // 'full' | 'center'
     cols: 2,                // columnas del Resumen debajo de los totales
     panels: Object.keys(PANELS).map((id) => ({ id, on: true })),
+    collapsed: [],          // secciones de Configuración cerradas
     columns: Object.fromEntries(Object.keys(POS_COLUMNS).map((k) => [k, true])),
   };
 }

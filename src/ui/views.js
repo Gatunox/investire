@@ -533,6 +533,10 @@ function tabReporte(app, c) {
 
 // ── Configuración (panel lateral ⚙, como ddl-parser) ─────────────────────
 const sseg = (k, cur, opts) => `<span class="seg">${opts.map(([v, l]) => `<button class="${String(cur) === String(v) ? 'on' : ''}" data-act="ui-set" data-k="${k}" data-v="${v}">${l}</button>`).join('')}</span>`;
+// secciones colapsables de Configuración (se recuerda cuáles están cerradas)
+const isClosed = (id) => (APP.state.settings.ui.collapsed || []).includes(id);
+const secCls = (id) => (isClosed(id) ? ' closed' : '');
+const secSign = (id) => (isClosed(id) ? '+' : '−');
 const srow = (lbl, ctl, hint = '') => `<div class="s-row"><span class="s-lbl">${lbl}${hint ? `<small>${hint}</small>` : ''}</span>${ctl}</div>`;
 
 function renderSettings(app, c) {
@@ -555,15 +559,17 @@ function renderSettings(app, c) {
     <div class="drawer-head"><h2>⚙ Configuración</h2><button class="ghost" data-act="settings-close" title="Cerrar (Esc)">✕</button></div>
     <div class="drawer-body">
 
-      <section class="s-sec" id="sec-apariencia">
-        <div class="s-title">Apariencia</div>
+      <section class="s-sec${secCls('apariencia')}" id="sec-apariencia">
+        <div class="s-title">Apariencia<button class="s-toggle" data-act="sec-toggle" data-sec="apariencia" aria-label="Mostrar u ocultar Apariencia">${secSign('apariencia')}</button></div>
+        <div class="s-body">
         ${srow('Tema', sseg('theme', ui.theme, [['dark', 'Oscuro'], ['light', 'Claro'], ['system', 'Sistema']]))}
         ${srow('Tamaño de letra', sseg('font', ui.font, [['small', 'Chica'], ['medium', 'Mediana'], ['large', 'Grande']]))}
         ${srow('Densidad', sseg('density', ui.density, [['comfortable', 'Cómoda'], ['compact', 'Compacta']]), 'Compacta: más filas por pantalla')}
-      </section>
+      </div></section>
 
-      <section class="s-sec" id="sec-distribucion">
-        <div class="s-title">Distribución</div>
+      <section class="s-sec${secCls('distribucion')}" id="sec-distribucion">
+        <div class="s-title">Distribución<button class="s-toggle" data-act="sec-toggle" data-sec="distribucion" aria-label="Mostrar u ocultar Distribución">${secSign('distribucion')}</button></div>
+        <div class="s-body">
         ${srow('Ancho de página', sseg('width', ui.width, [['full', 'Completo'], ['center', 'Centrado']]))}
         ${srow('Columnas del Resumen', sseg('cols', ui.cols, [[1, '1'], [2, '2']]), 'Paneles debajo de los totales')}
         <div class="s-col"><div class="s-lbl small" style="margin-bottom:6px">Paneles del Resumen <span class="faint">— mostrar, ocultar y ordenar</span></div>
@@ -576,10 +582,11 @@ function renderSettings(app, c) {
         <div class="s-col"><div class="s-lbl small" style="margin-bottom:6px">Columnas de Posiciones</div>
           <div class="s-chk-grid">${Object.entries(POS_COLUMNS).map(([k, l]) => `<label class="chk"><input type="checkbox" data-change="col-toggle" data-k="${k}" ${ui.columns[k] ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div></div>
         ${srow('Restablecer', '<button data-act="ui-reset">↺ Apariencia y distribución</button>')}
-      </section>
+      </div></section>
 
-      <section class="s-sec" id="sec-cotizaciones">
-        <div class="s-title">Cotizaciones</div>
+      <section class="s-sec${secCls('cotizaciones')}" id="sec-cotizaciones">
+        <div class="s-title">Cotizaciones<button class="s-toggle" data-act="sec-toggle" data-sec="cotizaciones" aria-label="Mostrar u ocultar Cotizaciones">${secSign('cotizaciones')}</button></div>
+        <div class="s-body">
         <div class="s-col" style="display:grid;gap:8px">
           <label class="chk"><input type="radio" name="refresh" value="start" data-change="refresh-mode" ${st.refresh === 'start' ? 'checked' : ''}> Una vez al abrir la página</label>
           <label class="chk"><input type="radio" name="refresh" value="interval" data-change="refresh-mode" ${st.refresh === 'interval' ? 'checked' : ''}> Al abrir y cada <input type="number" min="1" value="${st.minutes}" data-change="refresh-minutes" style="width:64px"> minutos</label>
@@ -596,10 +603,11 @@ function renderSettings(app, c) {
             <div class="small"><b>${esc(src.name)}</b> — ${esc(src.gives)}<br>${src.urls.map((u) => `<code>${esc(u)}</code>`).join(' ')}</div>
             <div>${srcLog(src)}</div></div>`).join('')}
         </div>
-      </section>
+      </div></section>
 
-      <section class="s-sec" id="sec-carteras">
-        <div class="s-title">Carteras</div>
+      <section class="s-sec${secCls('carteras')}" id="sec-carteras">
+        <div class="s-title">Carteras<button class="s-toggle" data-act="sec-toggle" data-sec="carteras" aria-label="Mostrar u ocultar Carteras">${secSign('carteras')}</button></div>
+        <div class="s-body">
         ${s.portfolios.length ? `<ul class="s-list">${s.portfolios.map((p, i) => {
           const eff = effectiveFeePct(s.txs.filter((t) => t.pid === p.id), s.instruments, unitFactor);
           return `<li><span class="sw" style="width:9px;height:9px;border-radius:50%;background:${color(i + 1)}"></span>
@@ -607,10 +615,11 @@ function renderSettings(app, c) {
             <button class="ghost" data-act="pf-edit" data-id="${p.id}" title="Editar cartera y comisiones">✎</button></li>`;
         }).join('')}</ul>` : '<p class="faint small">No hay carteras.</p>'}
         ${srow('', '<button data-act="pf-new">+ Nueva cartera</button>')}
-      </section>
+      </div></section>
 
-      <section class="s-sec" id="sec-seguridad">
-        <div class="s-title">Seguridad</div>
+      <section class="s-sec${secCls('seguridad')}" id="sec-seguridad">
+        <div class="s-title">Seguridad<button class="s-toggle" data-act="sec-toggle" data-sec="seguridad" aria-label="Mostrar u ocultar Seguridad">${secSign('seguridad')}</button></div>
+        <div class="s-body">
         ${hasPin() ? `
           <p class="small muted">Los datos están <b>cifrados con tu PIN</b>. Sin él no se pueden ver, ni entrando a la página ni mirando el almacenamiento del navegador.</p>
           ${srow('Bloquear tras', `<select data-change="lock-minutes" style="width:auto">${[1, 2, 5, 10, 15, 30, 60].map((m) => `<option value="${m}" ${Number(st.lockMinutes || 5) === m ? 'selected' : ''}>${m} min sin actividad</option>`).join('')}</select>`)}
@@ -618,24 +627,26 @@ function renderSettings(app, c) {
           ${srow('', '<button data-act="lock-now">🔒 Bloquear ahora</button>')}`
         : `<p class="small muted">Hoy cualquiera que abra esta página en este navegador ve tus datos. Con un PIN se guardan cifrados y se piden al entrar y después de un rato sin uso.</p>
           ${srow('PIN', '<button class="primary" data-act="pin-set">Configurar PIN…</button>')}`}
-      </section>
+      </div></section>
 
-      <section class="s-sec" id="sec-datos">
-        <div class="s-title">Datos locales</div>
+      <section class="s-sec${secCls('datos')}" id="sec-datos">
+        <div class="s-title">Datos locales<button class="s-toggle" data-act="sec-toggle" data-sec="datos" aria-label="Mostrar u ocultar Datos locales">${secSign('datos')}</button></div>
+        <div class="s-body">
         <p class="small muted">Todo vive sólo en este navegador. Si borrás los datos del sitio o cambiás de equipo, se pierden: bajá un respaldo seguido (no está cifrado, guardalo en un lugar seguro).</p>
         ${srow('Respaldo', '<span class="toolbar"><button data-act="export">Descargar .json</button><button data-act="import">Restaurar</button></span>')}
         ${srow('Borrar', '<button class="danger" data-act="reset">⚠ Borrar todos los datos</button>')}
-      </section>
+      </div></section>
 
-      <section class="s-sec" id="sec-privacidad">
-        <div class="s-title">Privacidad</div>
+      <section class="s-sec${secCls('privacidad')}" id="sec-privacidad">
+        <div class="s-title">Privacidad<button class="s-toggle" data-act="sec-toggle" data-sec="privacidad" aria-label="Mostrar u ocultar Privacidad">${secSign('privacidad')}</button></div>
+        <div class="s-body">
         <ul class="list-plain txt small">
           <li>Sin cuentas, sin servidor, sin analítica ni cookies de terceros.</li>
           <li>La política de seguridad de la página sólo permite conectarse a las fuentes de cotización de arriba.</li>
           <li>En modo 100% offline no se hace ninguna conexión.</li>
           <li>Código abierto: <a href="https://github.com/Gatunox/investire" target="_blank" rel="noopener">github.com/Gatunox/investire</a></li>
         </ul>
-      </section>
+      </div></section>
     </div>
   </div></div>`;
 }
