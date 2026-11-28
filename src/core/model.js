@@ -53,7 +53,7 @@ export function cashBalance(state, item) {
 // Efectivo que mueve una operación, en su moneda: compra = −(bruto + comisión), venta = bruto − comisión, cobro = importe
 export function txCashAmount(state, tx) {
   if (tx.kind === 'INCOME') return Number(tx.amount) || 0;
-  if (tx.kind !== 'BUY' && tx.kind !== 'SELL') return 0;
+  if ((tx.kind !== 'BUY' && tx.kind !== 'SELL') || tx.initial) return 0;
   const inst = state.instruments[tx.key];
   if (!inst) return 0;
   const gross = Math.abs(Number(tx.qty) || 0) * (Number(tx.price) || 0) * unitFactor(inst);

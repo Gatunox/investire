@@ -103,7 +103,7 @@ export function txForm(existing, preset = {}) {
   const inst0 = existing ? s.instruments[t.key] : preset.key ? s.instruments[preset.key] : null;
   const type0 = inst0?.type || preset.type || 'CEDEAR';
   const pid0 = t.pid || preset.pid || defaultPid();
-  const kind0 = t.kind || preset.kind || 'BUY';
+  const kind0 = t.initial ? 'INIT' : t.kind || preset.kind || 'BUY';
   const d0 = t.date || preset.date || today();
   const fx0 = t.fx || fxFor(d0).fx || {};
   const o = inst0?.option || {};
@@ -113,7 +113,7 @@ export function txForm(existing, preset = {}) {
 
   const body = `<div class="form" id="txf">
     <label class="f s2">Cartera<select name="pid">${pfOptions(pid0)}</select></label>
-    <label class="f">Operación<select name="kind">${Object.entries(TX_KINDS).filter(([k]) => k !== 'EXPIRE' || kind0 === 'EXPIRE').map(([k, l]) => opt(k, l, kind0)).join('')}</select></label>
+    <label class="f">Operación<select name="kind">${opt('INIT', 'Carga inicial (ya la tenía)', kind0)}${Object.entries(TX_KINDS).filter(([k]) => k !== 'EXPIRE' || kind0 === 'EXPIRE').map(([k, l]) => opt(k, l, kind0)).join('')}</select></label>
     <label class="f">Fecha<input type="date" name="date" value="${d0}"></label>
 
     <label class="f">Tipo de activo<select name="type" ${lock ? 'disabled' : ''}>${Object.entries(TYPES).map(([k, v]) => opt(k, v.label, type0)).join('')}${existing ? '' : '<option value="CASH">Efectivo (ingreso / egreso)</option>'}</select></label>
@@ -154,9 +154,9 @@ export function txForm(existing, preset = {}) {
     <label class="f" data-show="INCOME">Concepto<select name="sub">${['DIV', 'COUPON', 'AMORT', 'OTHER'].map((k) => opt(k, FLOW_TYPES[k], t.sub || 'DIV')).join('')}</select></label>
     <label class="f" data-show="INCOME">Importe cobrado<input class="n" name="amount" value="${fmtIn(t.amount)}" inputmode="decimal"></label>
     <label class="f">Moneda<select name="ccy">${ccyOptions(t.ccy || preset.ccy || '')}</select></label>
-    <label class="f s2" data-show="!EXPIRE">Efectivo<select name="cashId"></select><span class="hint" id="cashhint">compras descuentan; ventas y cobros suman</span></label>
+    <label class="f s2" data-show="!EXPIRE,!INIT">Efectivo<select name="cashId"></select><span class="hint" id="cashhint">compras descuentan; ventas y cobros suman</span></label>
 
-    <fieldset data-show="!INCOME,!EXPIRE,!PF"><legend>Comisión</legend>
+    <fieldset data-show="!INCOME,!EXPIRE,!PF,!INIT"><legend>Comisión</legend>
       <label class="f">Comisión total<input class="n" name="fee" value="${fmtIn(t.fee)}" inputmode="decimal"><span class="hint" id="feehint"></span></label>
       <label class="f">o neto del boleto<input class="n" name="net" inputmode="decimal" placeholder="opcional"><span class="hint">total debitado / acreditado</span></label>
       <label class="chk small s2" style="align-self:center"><input type="checkbox" name="autofee" ${existing ? '' : 'checked'}> Calcular con la comisión de la cartera</label>
@@ -177,7 +177,7 @@ export function txForm(existing, preset = {}) {
     body,
     wide: true,
     onSave: (f) => { saveTx(f, existing, inst0); preset.after?.(); },
-    left: existing ? '' : '<span class="small muted">Para una posición que ya tenés: Compra con la cantidad y el precio promedio.</span>',
+    left: existing ? '' : '<span class="small muted">Para una posición que ya tenés: Carga inicial con la cantidad y el precio promedio (no descuenta efectivo).</span>',
   });
   bindTxForm(form, existing, inst0, preset);
 }
@@ -280,6 +280,10 @@ function bindTxForm(f, existing, inst0, preset = {}) {
     }
     const p = kind === 'EXPIRE' ? 0 : nval(f, 'price');
     const gross = (q || 0) * (p || 0) * unitFactor(inst);
+    if (kind === 'INIT') {
+      out.innerHTML = `<span>Costo de la tenencia: <b>${money(gross, ccy)}</b></span><span class="muted">no mueve el efectivo</span>`;
+      return;
+    }
     const pf = curPf();
     if (autoFee && $(f, '[name="autofee"]').checked && kind !== 'EXPIRE' && !isDeposit(inst)) {
       $(f, '[name="fee"]').value = fmtIn(calcFee(pf?.fees, gross, q));
@@ -352,7 +356,9 @@ function bindTxForm(f, existing, inst0, preset = {}) {
 
 function saveTx(f, existing, inst0) {
   const s = app.state;
-  const kind = val(f, 'kind');
+  let kind = val(f, 'kind');
+  const initial = kind === 'INIT'; // tenencia previa: es una compra que no toca el efectivo
+  if (initial) kind = 'BUY';
   const pid = val(f, 'pid');
   if (!pid) throw new Error('Primero creá una cartera');
   let inst = inst0;
@@ -416,8 +422,9 @@ function saveTx(f, existing, inst0) {
     if (kind !== 'EXPIRE' && !Number.isFinite(tx.price)) throw new Error('Falta el precio');
     if (kind === 'EXPIRE' && existing?.sub) tx.sub = existing.sub;
   }
+  if (initial) { tx.initial = true; tx.fee = 0; }
   const cid = val(f, 'cashId');
-  if (kind !== 'EXPIRE' && cid) tx.cashId = cid === '__new' ? cashAccountFor(s, pid, tx.ccy, tx.date) : cid;
+  if (kind !== 'EXPIRE' && !initial && cid) tx.cashId = cid === '__new' ? cashAccountFor(s, pid, tx.ccy, tx.date) : cid;
   if (existing) s.txs[s.txs.findIndex((x) => x.id === existing.id)] = tx;
   else s.txs.push(tx);
   // precio inicial: el de mercado si ya está descargado; si no, el de la operación

@@ -305,5 +305,7 @@ test('efectivo: compras descuentan, ventas y cobros suman (sólo operaciones lig
   s.txs.push(tx({ pid: 'p2', date: '2026-03-15', kind: 'INCOME', sub: 'DIV', key: k, amount: 3, ccy: 'CCL', cashId: cid }));
   s.txs.push(tx({ pid: 'p2', date: '2026-04-01', kind: 'BUY', key: b, qty: 1000, price: 50, ccy: 'CCL', fee: 0, cashId: cid })); // cada 100 VN
   s.txs.push(tx({ pid: 'p2', date: '2026-04-02', kind: 'BUY', key: k, qty: 1, price: 60, ccy: 'CCL', fee: 0 })); // sin cuenta: no mueve
+  s.txs.push(tx({ pid: 'p2', date: '2026-01-01', kind: 'BUY', key: k, qty: 5, price: 40, ccy: 'CCL', fee: 0, initial: true, cashId: cid })); // carga inicial: no mueve
   close(cashBalance(s, acc), 10000 - 601 + 279 + 3 - 500);
+  assert.equal(runLedger(s, {}).positions.get('p2|' + k).qty, 12); // pero sí suma a la tenencia
 });

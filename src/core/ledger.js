@@ -19,7 +19,7 @@ export const TX_KINDS = {
 };
 
 // Una opción ejercida o asignada se cierra igual que una vencida (a 0); cambia el nombre.
-export const kindLabel = (t) => (t.kind === 'EXPIRE' && t.sub === 'EXERCISE' ? 'Ejercida / asignada' : TX_KINDS[t.kind]);
+export const kindLabel = (t) => (t.kind === 'EXPIRE' && t.sub === 'EXERCISE' ? 'Ejercida / asignada' : t.initial ? 'Carga inicial' : TX_KINDS[t.kind]);
 
 export function sortTxs(txs) {
   return txs
