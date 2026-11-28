@@ -1,5 +1,5 @@
 // Vistas: cada pestaña es una función que devuelve HTML a partir del estado.
-import { isDeposit, depositMaturity, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor } from '../core/model.js';
+import { isDeposit, depositMaturity, cryptoClass, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor } from '../core/model.js';
 import { SOURCES, market } from '../core/quotes.js';
 import { TX_KINDS, sortTxs } from '../core/ledger.js';
 import { cedearRatio, estimateRatio } from '../core/valuation.js';
@@ -19,6 +19,7 @@ const TABS = [
 ];
 
 const TYPE_COLOR = { CEDEAR: 1, STOCK_AR: 2, STOCK_US: 10, BOND: 4, ON: 9, LETRA: 6, CRYPTO: 5, GOLD: 3, OPTION: 7, OTHER: 8, CASH: 8, PF: 9, CAUCION: 6 };
+const CRYPTO_COLOR = { BTC: '#f7931a', ALT: 'var(--c5)', STABLE: '#26a17b' };
 const color = (i) => `var(--c${((i - 1) % 10) + 1})`;
 
 // Tipos que pueden pagar dividendos, cupones, amortizaciones o vencer
@@ -182,9 +183,16 @@ function tabResumen(app, c) {
       <div class="toolbar" style="justify-content:center"><button class="primary" data-act="tx-new">Agregar activo</button><button data-act="cash-new">Agregar efectivo</button></div></div>`;
   }
   const byType = {};
-  for (const g of c.groups) if (g.hasValue) byType[g.inst.type] = (byType[g.inst.type] || 0) + g.value.MEP;
+  for (const g of c.groups) {
+    if (!g.hasValue) continue;
+    const k = g.inst.type === 'CRYPTO' ? 'CRYPTO:' + cryptoClass(g.inst) : g.inst.type;
+    byType[k] = (byType[k] || 0) + g.value.MEP;
+  }
   const cashMEP = c.totals.cash.MEP;
-  const typeItems = Object.entries(byType).map(([t, v]) => ({ label: TYPES[t].label, v, color: color(TYPE_COLOR[t]) }));
+  const typeItems = Object.entries(byType).map(([t, v]) => {
+    const [type, cls] = t.split(':');
+    return cls ? { label: CRYPTO_CLASSES[cls], v, color: CRYPTO_COLOR[cls] } : { label: TYPES[type].label, v, color: color(TYPE_COLOR[type]) };
+  });
   if (cashMEP > 0) typeItems.push({ label: 'Efectivo', v: cashMEP, color: 'var(--faint)' });
 
   const byPf = {};

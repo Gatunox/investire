@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyState, instrumentKey, goldFineOz, quoteFactor, depositFactor, depositMaturity } from '../src/core/model.js';
+import { emptyState, instrumentKey, goldFineOz, quoteFactor, depositFactor, depositMaturity, cryptoClass } from '../src/core/model.js';
 import { conv, rateAt } from '../src/core/fx.js';
 import { runLedger, avgPrice } from '../src/core/ledger.js';
 import { valuePositions, mergeByInstrument, estimateRatio } from '../src/core/valuation.js';
@@ -242,4 +242,12 @@ test('cifrado con PIN: ida y vuelta, PIN incorrecto y sobre sin texto plano', as
   await assert.rejects(() => decryptEnvelope(env, '1235'), /PIN incorrecto/);
   const env2 = await encryptText(text, sess);
   assert.notEqual(env2.iv, env.iv); // IV nuevo en cada guardado
+});
+
+test('clase de cripto: Bitcoin, stablecoin o altcoin', () => {
+  assert.equal(cryptoClass({ symbol: 'BTC' }), 'BTC');
+  assert.equal(cryptoClass({ symbol: 'usdt' }), 'STABLE');
+  assert.equal(cryptoClass({ symbol: 'DAI' }), 'STABLE');
+  assert.equal(cryptoClass({ symbol: 'ETH' }), 'ALT');
+  assert.equal(cryptoClass({ symbol: 'SOL' }), 'ALT');
 });

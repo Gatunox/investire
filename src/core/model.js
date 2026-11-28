@@ -56,6 +56,15 @@ export const CRYPTO_IDS = {
   TRX: 'tron', TON: 'the-open-network',
 };
 
+// Clase de una cripto para la composición: Bitcoin, stablecoin o altcoin (el resto).
+export const STABLECOINS = new Set(['USDT', 'USDC', 'DAI', 'BUSD', 'TUSD', 'FDUSD', 'PYUSD', 'USDP', 'USDE', 'USDS', 'USDD', 'GUSD']);
+export const CRYPTO_CLASSES = { BTC: 'Bitcoin', ALT: 'Altcoin', STABLE: 'Stablecoin' };
+export function cryptoClass(inst) {
+  const sym = String(inst.symbol || '').toUpperCase();
+  if (sym === 'BTC') return 'BTC';
+  return STABLECOINS.has(sym) ? 'STABLE' : 'ALT';
+}
+
 // Comisiones típicas, editables por cartera.
 //   pct       % sobre el monto bruto
 //   min       mínimo por operación (en la moneda de la operación)
