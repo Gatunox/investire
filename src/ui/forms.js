@@ -193,11 +193,15 @@ function bindTxForm(f, existing, inst0, preset = {}) {
   function cashOptions() {
     const pid = val(f, 'pid'), ccy = val(f, 'ccy');
     const accs = s.cash.filter((c) => c.pid === pid && c.ccy === ccy);
-    let sel = cashSel ?? (accs[0]?.id || '__new');
-    if (sel && sel !== '__new' && !accs.some((c) => c.id === sel)) sel = accs[0]?.id || '__new';
+    // sin cuenta en esa moneda: por defecto no se mueve el efectivo (evita saldos negativos sin querer)
+    let sel = cashSel ?? (accs[0]?.id || '');
+    if (sel && sel !== '__new' && !accs.some((c) => c.id === sel)) sel = accs[0]?.id || '';
     $(f, '[name="cashId"]').innerHTML = accs.map((c) => opt(c.id, `${c.label || 'Saldo'} (${money(cashBalance(s, c), c.ccy)})`, sel)).join('')
-      + (accs.length ? '' : opt('__new', `Crear "Disponible ${CCY_LABEL[ccy]}"`, sel))
-      + opt('', 'No mover efectivo', sel);
+      + opt('', 'No mover efectivo', sel)
+      + (accs.length ? '' : opt('__new', `Crear cuenta "Disponible ${CCY_LABEL[ccy]}" (empieza en 0)`, sel));
+    const hint = $(f, '#cashhint');
+    hint.textContent = accs.length ? 'compras descuentan; ventas y cobros suman' : `La cartera elegida no tiene una cuenta de efectivo en ${CCY_LABEL[ccy]}.`;
+    hint.classList.toggle('warn', !accs.length);
   }
 
   const curType = () => inst0?.type || val(f, 'type');

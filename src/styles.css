@@ -208,6 +208,7 @@ input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--a
 input.n { text-align: right; font-variant-numeric: tabular-nums; }
 label.f { display: flex; flex-direction: column; gap: 4px; font-size: 0.75rem; color: var(--muted); min-width: 0; }
 label.f > span.hint { font-size: 0.6875rem; color: var(--faint); }
+label.f > span.hint.warn { color: var(--warn); }
 label.chk { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .form { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .form .s2 { grid-column: span 2; } .form .s3 { grid-column: span 3; } .form .s4 { grid-column: 1 / -1; }
