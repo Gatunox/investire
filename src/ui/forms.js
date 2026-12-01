@@ -23,6 +23,23 @@ const fmtIn = (x, d = 2) => {
 };
 
 // ── infraestructura ───────────────────────────────────────────────────────
+// Ícono ⓘ junto a un título: al tocarlo muestra la explicación en un globo
+const info = (text) => `<button type="button" class="info" data-info="${esc(text)}" aria-label="Qué es esto">i</button>`;
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button.info');
+  const open = document.querySelector('.info-pop');
+  open?.remove();
+  if (!b || open?.dataset.for === b.dataset.info) return;
+  e.preventDefault();
+  const pop = Object.assign(document.createElement('div'), { className: 'info-pop', textContent: b.dataset.info });
+  pop.dataset.for = b.dataset.info;
+  (b.closest('dialog') || document.body).appendChild(pop);
+  const r = b.getBoundingClientRect();
+  const w = Math.min(300, window.innerWidth - 16);
+  pop.style.width = w + 'px';
+  pop.style.left = Math.max(8, Math.min(r.left - 12, window.innerWidth - w - 8)) + 'px';
+  pop.style.top = r.bottom + 6 + 'px';
+});
 export function openModal({ title, body, onSave, saveLabel = 'Guardar', left = '', wide = false }) {
   const dlg = document.getElementById('modal');
   dlg.style.width = wide ? 'min(1000px, calc(100vw - 24px))' : '';
@@ -537,14 +554,13 @@ export function pfForm(existing) {
     <label class="f">Tipo<select name="kind">${Object.entries(PORTFOLIO_KINDS).map(([k, l]) => opt(k, l, p.kind)).join('')}</select></label>
     <label class="f">Plaza<select name="country">${opt('AR', 'Argentina', p.country)}${opt('EXT', 'Exterior', p.country)}</select></label>
     <label class="f s2">Sus dólares son<select name="usd">${opt('MEP', 'USD MEP (dólar local)', p.usd)}${opt('CCL', 'USD CCL / cable (afuera)', p.usd)}</select><span class="hint">Se usa para valuar acciones del exterior, cripto, oro y opciones de esta cartera</span></label>
-    <fieldset><legend>Comisiones por operación</legend>
-      <label class="f">Comisión %<input class="n" name="pct" value="${f0.pct ?? 0}" inputmode="decimal"></label>
-      <label class="f">Mínimo por orden<input class="n" name="min" value="${f0.min ?? 0}" inputmode="decimal"><span class="hint">si la comisión da menos, cobra este mínimo</span></label>
-      <label class="f">Por unidad / contrato<input class="n" name="perUnit" value="${f0.perUnit ?? 0}" inputmode="decimal"><span class="hint">por acción o contrato (ej. 0,65 por opción)</span></label>
-      <label class="f">Fijo por orden<input class="n" name="fixed" value="${f0.fixed ?? 0}" inputmode="decimal"></label>
-      <label class="f" data-ar>Derechos de mercado %<input class="n" name="marketPct" value="${f0.marketPct ?? 0}" inputmode="decimal"></label>
-      <label class="f" data-ar>IVA %<input class="n" name="ivaPct" value="${f0.ivaPct ?? 0}" inputmode="decimal"><span class="hint">sobre comisión y derechos</span></label>
-      <p class="s4 small muted">Si hay más de una forma cargada (%, por unidad, fijo), al cargar cada operación elegís cuál aplica.</p>
+    <fieldset><legend>Comisiones por operación ${info('Cargá sólo las que cobra tu broker; el resto dejalo en 0. Si hay más de una forma cargada (%, por unidad, fijo), al cargar cada operación elegís cuál aplica.')}</legend>
+      <label class="f"><span>Comisión % ${info('Porcentaje sobre el monto de la operación. Ej.: 0,5% de una compra de $100.000 = $500.')}</span><input class="n" name="pct" value="${f0.pct ?? 0}" inputmode="decimal"></label>
+      <label class="f"><span>Mínimo por orden ${info('Lo menos que cobra el broker por operación. Si la comisión calculada da menos, se cobra este mínimo. Ej.: 0,65 por acción × 1 acción = 0,65; con mínimo 1 se cobra 1.')}</span><input class="n" name="min" value="${f0.min ?? 0}" inputmode="decimal"></label>
+      <label class="f"><span>Por unidad / contrato ${info('Importe por cada acción o contrato operado. Es lo habitual en opciones: ej. US$ 0,65 por contrato.')}</span><input class="n" name="perUnit" value="${f0.perUnit ?? 0}" inputmode="decimal"></label>
+      <label class="f"><span>Fijo por orden ${info('Importe fijo por cada operación, sin importar el monto. Ej.: US$ 5 por orden.')}</span><input class="n" name="fixed" value="${f0.fixed ?? 0}" inputmode="decimal"></label>
+      <label class="f" data-ar><span>Derechos de mercado % ${info('Lo que cobra el mercado (BYMA) sobre el monto de la operación. Sólo en Argentina; se suma a la comisión que se elija.')}</span><input class="n" name="marketPct" value="${f0.marketPct ?? 0}" inputmode="decimal"></label>
+      <label class="f" data-ar><span>IVA % ${info('IVA sobre la comisión y los derechos de mercado. Sólo en Argentina.')}</span><input class="n" name="ivaPct" value="${f0.ivaPct ?? 0}" inputmode="decimal"></label>
       <div class="s2 toolbar" style="align-self:end"><button type="button" data-preset="AR">Típica Argentina</button><button type="button" data-preset="EXT">Típica exterior</button><button type="button" data-preset="NONE">Sin comisión</button></div>
       ${eff ? `<p class="s4 small">Según tus operaciones, esta cartera cobró en promedio <b>${num(eff.pct, 3)}%</b> (${eff.n} operaciones). <button type="button" data-useeff="${eff.pct}">Usar como comisión %</button></p>` : ''}
     </fieldset>
