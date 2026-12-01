@@ -1,15 +1,29 @@
 // Comisiones: cálculo a partir de la configuración de la cartera e inferencia
 // a partir de lo que realmente cobró el broker.
 
+// Formas de cobrar la comisión que puede tener una cartera (las de valor distinto de cero).
+// El mínimo, los derechos de mercado y el IVA no son una forma: se aplican sobre la que se elija.
+export const FEE_MODES = { pct: 'Porcentaje', unit: 'Por unidad', fixed: 'Fijo por orden' };
+export function feeModes(cfg) {
+  if (!cfg) return [];
+  const m = [];
+  if (Number(cfg.pct) > 0) m.push('pct');
+  if (Number(cfg.perUnit) > 0) m.push('unit');
+  if (Number(cfg.fixed) > 0) m.push('fixed');
+  return m;
+}
+
 // gross: monto bruto de la operación (cantidad × precio × factor), en su moneda
 // qty:   unidades (contratos en opciones)
-export function calcFee(cfg, gross, qty) {
-  if (!cfg) return 0;
+// mode:  'pct' | 'unit' | 'fixed' aplica sólo esa forma; 'none' = sin comisión; sin indicar = todas
+export function calcFee(cfg, gross, qty, mode) {
+  if (!cfg || mode === 'none') return 0;
   const g = Math.abs(Number(gross) || 0);
   const pct = (Number(cfg.pct) || 0) / 100;
-  const commission = Math.max(Number(cfg.min) || 0, g * pct)
-    + Math.abs(Number(qty) || 0) * (Number(cfg.perUnit) || 0)
-    + (Number(cfg.fixed) || 0);
+  const min = Number(cfg.min) || 0;
+  const byPct = g * pct, byUnit = Math.abs(Number(qty) || 0) * (Number(cfg.perUnit) || 0), fixed = Number(cfg.fixed) || 0;
+  const commission = !mode ? Math.max(min, byPct) + byUnit + fixed // todas juntas (operaciones viejas)
+    : Math.max(min, { pct: byPct, unit: byUnit, fixed }[mode] || 0);
   const market = g * ((Number(cfg.marketPct) || 0) / 100);
   const iva = (commission + market) * ((Number(cfg.ivaPct) || 0) / 100);
   const total = commission + market + iva;

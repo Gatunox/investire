@@ -217,6 +217,8 @@ label.chk { display: inline-flex; align-items: center; gap: 6px; cursor: pointer
 .form fieldset { grid-column: 1 / -1; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px 12px; display: grid; grid-template-columns: inherit; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 640px) { .form fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .form legend { font-size: 0.75rem; color: var(--muted); padding: 0 6px; }
+.form legend .lg-edit { font-size: 0.75rem; padding: 0 6px; margin-left: 4px; }
+.form input[readonly] { background: transparent; border-style: dashed; }
 .calc { grid-column: 1 / -1; background: var(--panel-2); border-radius: 8px; padding: 10px 12px; font-size: 0.8125rem; display: flex; flex-wrap: wrap; gap: 6px 24px; }
 .calc b { font-variant-numeric: tabular-nums; }
 .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }

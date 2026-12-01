@@ -4,7 +4,7 @@ import { emptyState, instrumentKey, goldFineOz, quoteFactor, depositFactor, depo
 import { conv, rateAt, cashFx } from '../src/core/fx.js';
 import { runLedger, avgPrice } from '../src/core/ledger.js';
 import { valuePositions, valueCash, mergeByInstrument, estimateRatio } from '../src/core/valuation.js';
-import { calcFee, inferFee } from '../src/core/fees.js';
+import { calcFee, inferFee, feeModes } from '../src/core/fees.js';
 import { buildReport } from '../src/core/report.js';
 import { expandFlows, depositMaturities, expiredOptions, exerciseTrade } from '../src/core/flows.js';
 
@@ -149,6 +149,19 @@ test('comisiones: cálculo e inferencia desde el boleto', () => {
   const inf = inferFee('BUY', 100000, 100701.8);
   close(inf.fee, 701.8); close(inf.pct, 0.7018);
   close(inferFee('SELL', 1000, 990).fee, 10);
+});
+
+test('comisiones: forma elegida (porcentaje, por unidad, fija o sin comisión)', () => {
+  const cfg = { pct: 0.5, min: 10, perUnit: 0, fixed: 5, marketPct: 0.08, ivaPct: 21 };
+  assert.deepEqual(feeModes(cfg), ['pct', 'fixed']);
+  assert.deepEqual(feeModes({ perUnit: 0.65 }), ['unit']);
+  close(calcFee(cfg, 100000, 10, 'pct'), (500 + 80) * 1.21);
+  close(calcFee(cfg, 1000, 10, 'pct'), 13.07); // aplica el mínimo
+  close(calcFee(cfg, 100000, 10, 'fixed'), (10 + 80) * 1.21); // el fijo (5) queda bajo el mínimo
+  assert.equal(calcFee(cfg, 100000, 10, 'none'), 0);
+  assert.deepEqual(feeModes({ min: 1, perUnit: 0.65 }), ['unit']); // el mínimo solo no es una forma
+  close(calcFee({ min: 1, perUnit: 0.65 }, 500, 1, 'unit'), 1);
+  close(calcFee({ min: 1, perUnit: 0.65 }, 500, 3, 'unit'), 1.95);
 });
 
 test('estimación de ratio CEDEAR', () => {

@@ -1,7 +1,7 @@
 // Diálogos: alta/edición de operaciones, instrumentos, carteras, efectivo, cobros.
 import { isDeposit, depositMaturity, depositFactor, TYPES, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, FEE_PRESETS, CEDEAR_RATIOS, CRYPTO_IDS,
   instrumentKey, unitFactor, uid, today, goldFineOz, CASH_CCYS, CASH_MOVE_KINDS, CASH_CONCEPTS, cashBalance, cashAccountFor } from '../core/model.js';
-import { calcFee, inferFee, effectiveFeePct } from '../core/fees.js';
+import { calcFee, inferFee, effectiveFeePct, feeModes } from '../core/fees.js';
 import { market, fxAt, ensureFxHistory, arQuote, cgId } from '../core/quotes.js';
 import { runLedger, sortTxs, TX_KINDS, kindLabel } from '../core/ledger.js';
 import { estimateRatio, cedearRatio } from '../core/valuation.js';
@@ -157,15 +157,15 @@ export function txForm(existing, preset = {}) {
     <label class="f">Moneda<select name="ccy">${ccyOptions(t.ccy || preset.ccy || '')}</select></label>
     <label class="f s2" data-show="!EXPIRE,!INIT">Efectivo<select name="cashId"></select><span class="hint" id="cashhint">compras descuentan; ventas y cobros suman</span></label>
 
-    <fieldset data-show="!INCOME,!EXPIRE,!PF,!INIT"><legend>Comisión</legend>
-      <label class="f">Comisión total<input class="n" name="fee" value="${fmtIn(t.fee)}" inputmode="decimal"><span class="hint" id="feehint"></span></label>
-      <label class="f">o neto del boleto<input class="n" name="net" inputmode="decimal" placeholder="opcional"><span class="hint">total debitado / acreditado</span></label>
-      <label class="chk small s2" style="align-self:center"><input type="checkbox" name="autofee" ${existing ? '' : 'checked'}> Calcular con la comisión de la cartera</label>
+    <fieldset data-show="!INCOME,!EXPIRE,!PF,!INIT"><legend>Comisión <button type="button" class="ghost lg-edit" data-unlock="fee" title="Cargar otro importe">✎ Editar</button></legend>
+      <label class="f s2">Forma de comisión<select name="feemode"></select><span class="hint" id="modehint"></span></label>
+      <label class="f">Comisión total<input class="n" name="fee" value="${fmtIn(t.fee)}" inputmode="decimal" readonly><span class="hint" id="feehint"></span></label>
+      <label class="f">o neto del boleto<input class="n" name="net" inputmode="decimal" placeholder="opcional" readonly><span class="hint">total debitado / acreditado</span></label>
     </fieldset>
 
-    <fieldset><legend>Tipo de cambio de la operación</legend>
-      <label class="f">MEP<input class="n" name="fx_mep" value="${fmtIn(fx0.mep)}" inputmode="decimal"></label>
-      <label class="f">CCL<input class="n" name="fx_ccl" value="${fmtIn(fx0.ccl)}" inputmode="decimal"></label>
+    <fieldset><legend>Tipo de cambio de la operación <button type="button" class="ghost lg-edit" data-unlock="fx" title="Cargar otro tipo de cambio">✎ Editar</button></legend>
+      <label class="f">MEP<input class="n" name="fx_mep" value="${fmtIn(fx0.mep)}" inputmode="decimal" readonly></label>
+      <label class="f">CCL<input class="n" name="fx_ccl" value="${fmtIn(fx0.ccl)}" inputmode="decimal" readonly></label>
       <p class="small muted s2" style="align-self:end" id="fxhint">${existing ? 'Guardado con la operación.' : esc(fxFor(d0).src)}</p>
     </fieldset>
 
@@ -185,7 +185,7 @@ export function txForm(existing, preset = {}) {
 
 function bindTxForm(f, existing, inst0, preset = {}) {
   const s = app.state;
-  let autoFee = !existing;
+  let feeMode = existing ? existing.feeMode || 'manual' : null; // null = la que corresponda a la cartera
   let ccyTouched = !!existing || !!preset.ccy;
   let fxTouched = !!existing;
   let cashSel = existing ? existing.cashId || '' : null; // null = automático (la cuenta de la moneda)
@@ -203,6 +203,30 @@ function bindTxForm(f, existing, inst0, preset = {}) {
     const hint = $(f, '#cashhint');
     hint.textContent = accs.length ? 'compras descuentan; ventas y cobros suman' : `La cartera elegida no tiene una cuenta de efectivo en ${CCY_LABEL[ccy]}.`;
     hint.classList.toggle('warn', !accs.length);
+  }
+
+  // Formas de comisión de la cartera: si hay una sola se usa esa; si hay varias, el usuario elige
+  function feeOptions() {
+    const cfg = curPf()?.fees || {};
+    const modes = feeModes(cfg);
+    const n = (x) => qty(Number(x) || 0);
+    const labels = {
+      pct: `${n(cfg.pct)}%`,
+      unit: `${n(cfg.perUnit)} por unidad`,
+      fixed: `${n(cfg.fixed)} fijo por orden`,
+    };
+    let sel = feeMode ?? (modes.length === 1 ? modes[0] : modes.length ? '' : 'none');
+    if (!['none', 'manual'].includes(sel) && sel && !modes.includes(sel)) sel = modes.length === 1 ? modes[0] : '';
+    $(f, '[name="feemode"]').innerHTML = (sel === '' ? '<option value="">Elegí cuál aplica…</option>' : '')
+      + modes.map((m) => opt(m, labels[m], sel)).join('') + opt('none', 'Sin comisión', sel) + opt('manual', 'Otro importe (a mano)', sel);
+    const extra = [Number(cfg.min) > 0 ? `mínimo ${n(cfg.min)} por orden` : '', Number(cfg.marketPct) > 0 ? `derechos ${n(cfg.marketPct)}%` : '', Number(cfg.ivaPct) > 0 ? `IVA ${n(cfg.ivaPct)}%` : ''].filter(Boolean);
+    $(f, '#modehint').textContent = sel === 'manual' ? 'cargá la comisión o el neto del boleto'
+      : modes.length ? (extra.length ? extra.join(' · ') : 'según la configuración de la cartera') : 'la cartera no tiene comisiones configuradas';
+    feeLock();
+  }
+  function feeLock() {
+    const manual = val(f, 'feemode') === 'manual';
+    for (const n of ['fee', 'net']) $(f, `[name="${n}"]`).readOnly = !manual;
   }
 
   const curType = () => inst0?.type || val(f, 'type');
@@ -290,11 +314,13 @@ function bindTxForm(f, existing, inst0, preset = {}) {
       return;
     }
     const pf = curPf();
-    if (autoFee && $(f, '[name="autofee"]').checked && kind !== 'EXPIRE' && !isDeposit(inst)) {
-      $(f, '[name="fee"]').value = fmtIn(calcFee(pf?.fees, gross, q));
+    const mode = val(f, 'feemode');
+    if (mode !== 'manual' && kind !== 'EXPIRE') {
+      $(f, '[name="fee"]').value = mode ? fmtIn(calcFee(pf?.fees, gross, q, mode)) : '';
+      $(f, '[name="net"]').value = '';
     }
     const net = nval(f, 'net');
-    if (Number.isFinite(net) && net > 0) {
+    if (mode === 'manual' && Number.isFinite(net) && net > 0) {
       const inf = inferFee(kind, gross, net);
       if (inf) $(f, '[name="fee"]').value = fmtIn(inf.fee);
     }
@@ -323,12 +349,11 @@ function bindTxForm(f, existing, inst0, preset = {}) {
       $(f, '[name="fx_mep"]').value = fmtIn(r.fx.mep);
       $(f, '[name="fx_ccl"]').value = fmtIn(r.fx.ccl);
     }
-    $(f, '#fxhint').textContent = r.fx ? r.src : 'Sin TC para esa fecha: cargalo a mano (si no, se usa el actual).';
+    $(f, '#fxhint').textContent = r.fx ? r.src : 'Sin TC para esa fecha: tocá ✎ Editar para cargarlo (si no, se usa el actual).';
   }
 
   f.addEventListener('input', (e) => {
     const n = e.target.name;
-    if (n === 'fee') autoFee = false;
     if (n === 'ccy') ccyTouched = true;
     if (n === 'fx_mep' || n === 'fx_ccl') fxTouched = true;
     if (n === 'symbol') { defaultCcy(); hints(); }
@@ -350,12 +375,18 @@ function bindTxForm(f, existing, inst0, preset = {}) {
     if (n === 'pid') defaultCcy();
     if (n === 'cashId') cashSel = val(f, 'cashId');
     if (n === 'pid' || n === 'ccy' || n === 'type') cashOptions();
-    if (n === 'autofee') autoFee = e.target.checked;
+    if (n === 'feemode') { feeMode = val(f, 'feemode'); feeOptions(); }
+    if (n === 'pid') feeOptions();
     if (n === 'date') onDate();
     if (n === 'g_unit' || n === 'g_fine') hints();
     calc();
   });
-  visibility(); defaultCcy(); hints(); cashOptions(); calc();
+  f.querySelectorAll('[data-unlock]').forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.unlock === 'fee') { feeMode = 'manual'; feeOptions(); $(f, '[name="fee"]').focus(); }
+    else { for (const n of ['fx_mep', 'fx_ccl']) $(f, `[name="${n}"]`).readOnly = false; $(f, '[name="fx_mep"]').focus(); }
+    b.hidden = true;
+  }));
+  visibility(); defaultCcy(); hints(); cashOptions(); feeOptions(); calc();
   if (!existing && val(f, 'date') !== today()) onDate();
 }
 
@@ -423,6 +454,10 @@ function saveTx(f, existing, inst0) {
     tx.qty = Math.abs(nval(f, 'qty'));
     tx.price = kind === 'EXPIRE' ? 0 : isDeposit(inst) && kind === 'BUY' ? 1 : nval(f, 'price');
     tx.fee = kind === 'EXPIRE' || inst.type === 'PF' ? 0 : nval(f, 'fee') || 0;
+    if (kind !== 'EXPIRE' && inst.type !== 'PF' && !initial) {
+      tx.feeMode = val(f, 'feemode');
+      if (!tx.feeMode) throw new Error('Elegí qué comisión aplica a esta operación');
+    }
     if (!(tx.qty > 0)) throw new Error('Falta la cantidad');
     if (kind !== 'EXPIRE' && !Number.isFinite(tx.price)) throw new Error('Falta el precio');
     if (kind === 'EXPIRE' && existing?.sub) tx.sub = existing.sub;
@@ -504,11 +539,12 @@ export function pfForm(existing) {
     <label class="f s2">Sus dólares son<select name="usd">${opt('MEP', 'USD MEP (dólar local)', p.usd)}${opt('CCL', 'USD CCL / cable (afuera)', p.usd)}</select><span class="hint">Se usa para valuar acciones del exterior, cripto, oro y opciones de esta cartera</span></label>
     <fieldset><legend>Comisiones por operación</legend>
       <label class="f">Comisión %<input class="n" name="pct" value="${f0.pct ?? 0}" inputmode="decimal"></label>
-      <label class="f">Mínimo por orden<input class="n" name="min" value="${f0.min ?? 0}" inputmode="decimal"></label>
-      <label class="f">Por unidad / contrato<input class="n" name="perUnit" value="${f0.perUnit ?? 0}" inputmode="decimal"></label>
+      <label class="f">Mínimo por orden<input class="n" name="min" value="${f0.min ?? 0}" inputmode="decimal"><span class="hint">si la comisión da menos, cobra este mínimo</span></label>
+      <label class="f">Por unidad / contrato<input class="n" name="perUnit" value="${f0.perUnit ?? 0}" inputmode="decimal"><span class="hint">por acción o contrato (ej. 0,65 por opción)</span></label>
       <label class="f">Fijo por orden<input class="n" name="fixed" value="${f0.fixed ?? 0}" inputmode="decimal"></label>
-      <label class="f">Derechos de mercado %<input class="n" name="marketPct" value="${f0.marketPct ?? 0}" inputmode="decimal"></label>
-      <label class="f">IVA %<input class="n" name="ivaPct" value="${f0.ivaPct ?? 0}" inputmode="decimal"><span class="hint">sobre comisión y derechos</span></label>
+      <label class="f" data-ar>Derechos de mercado %<input class="n" name="marketPct" value="${f0.marketPct ?? 0}" inputmode="decimal"></label>
+      <label class="f" data-ar>IVA %<input class="n" name="ivaPct" value="${f0.ivaPct ?? 0}" inputmode="decimal"><span class="hint">sobre comisión y derechos</span></label>
+      <p class="s4 small muted">Si hay más de una forma cargada (%, por unidad, fijo), al cargar cada operación elegís cuál aplica.</p>
       <div class="s2 toolbar" style="align-self:end"><button type="button" data-preset="AR">Típica Argentina</button><button type="button" data-preset="EXT">Típica exterior</button><button type="button" data-preset="NONE">Sin comisión</button></div>
       ${eff ? `<p class="s4 small">Según tus operaciones, esta cartera cobró en promedio <b>${num(eff.pct, 3)}%</b> (${eff.n} operaciones). <button type="button" data-useeff="${eff.pct}">Usar como comisión %</button></p>` : ''}
     </fieldset>
@@ -521,6 +557,7 @@ export function pfForm(existing) {
       const name = val(f, 'name').trim();
       if (!name) throw new Error('Poné un nombre');
       const fees = Object.fromEntries(['pct', 'min', 'perUnit', 'fixed', 'marketPct', 'ivaPct'].map((k) => [k, nval(f, k) || 0]));
+      if (val(f, 'country') === 'EXT') { fees.marketPct = 0; fees.ivaPct = 0; } // sólo aplican en Argentina
       const data = { name, kind: val(f, 'kind'), country: val(f, 'country'), usd: val(f, 'usd'), fees };
       if (existing) Object.assign(existing, data);
       else { s.portfolios.push({ id: uid(), ...data }); }
@@ -530,10 +567,13 @@ export function pfForm(existing) {
   const setFees = (fees) => Object.entries(fees).forEach(([k, v]) => { const el = form.querySelector(`[name="${k}"]`); if (el) el.value = v; });
   form.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => setFees(FEE_PRESETS[b.dataset.preset])));
   form.querySelector('[data-useeff]')?.addEventListener('click', (e) => setFees({ pct: num(Number(e.target.dataset.useeff), 3).replace(',', '.'), marketPct: 0, ivaPct: 0, min: 0, fixed: 0 }));
+  const arOnly = () => form.querySelectorAll('[data-ar]').forEach((el) => { el.style.display = val(form, 'country') === 'EXT' ? 'none' : ''; });
   form.querySelector('[name="country"]').addEventListener('change', (e) => {
     form.querySelector('[name="usd"]').value = e.target.value === 'EXT' ? 'CCL' : 'MEP';
     if (!existing) setFees(FEE_PRESETS[e.target.value]);
+    arOnly();
   });
+  arOnly();
   form.querySelector('[data-x="del"]')?.addEventListener('click', async () => {
     const n = s.txs.filter((t) => t.pid === existing.id).length + s.cash.filter((c) => c.pid === existing.id).length;
     if (!await confirmDialog({ title: 'Borrar cartera', message: `¿Borrar "${existing.name}"${n ? ` y sus ${n} operaciones/saldos` : ''}? No se puede deshacer.` })) return;
