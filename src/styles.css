@@ -207,6 +207,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft
 input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--accent); }
 input.n { text-align: right; font-variant-numeric: tabular-nums; }
 label.f, div.f { display: flex; flex-direction: column; gap: 4px; font-size: 0.75rem; color: var(--muted); min-width: 0; }
+label.f > span:first-child { white-space: nowrap; }
 label.f > span.hint { font-size: 0.6875rem; color: var(--faint); }
 label.f > span.hint.warn { color: var(--warn); }
 div.f > .ro { font-size: 0.875rem; color: var(--text); padding: 8px 0; overflow-wrap: anywhere; }
