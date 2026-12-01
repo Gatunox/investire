@@ -454,9 +454,9 @@ export function instForm(key) {
   const est = inst.type === 'CEDEAR' ? estimateRatio(inst.symbol, market.ar, market.us, app.fx()) : null;
   const g = inst.gold || {};
   const body = `<div class="form">
-    <label class="f s2">Nombre<input name="name" value="${esc(inst.name || '')}"></label>
-    <label class="f">Tipo<input value="${esc(TYPES[inst.type].label)}" disabled></label>
-    <label class="f">Clave<input value="${esc(inst.key)}" disabled></label>
+    <label class="f">Nombre<input name="name" value="${esc(inst.name || '')}" placeholder="opcional"></label>
+    <div class="f">Tipo<span class="ro">${esc(TYPES[inst.type].label)}</span></div>
+    <div class="f">Clave<span class="ro">${esc(inst.key)}</span></div>
     ${inst.type === 'CEDEAR' ? `<label class="f">Ratio (CEDEARs por acción)<input class="n" name="ratio" value="${inst.ratio || ''}" placeholder="${CEDEAR_RATIOS[inst.symbol] || ''}"><span class="hint">${CEDEAR_RATIOS[inst.symbol] ? `referencia ${CEDEAR_RATIOS[inst.symbol]}:1` : 'sin referencia'}${est ? ` · mercado ≈ ${num(est, 1)}:1` : ''}</span></label>` : ''}
     ${inst.type === 'CRYPTO' ? `<label class="f">ID CoinGecko<input name="cg" value="${esc(inst.cgId || '')}" placeholder="${esc(cgId(inst))}"></label>` : ''}
     ${inst.type === 'GOLD' ? `<label class="f">Peso por pieza<input class="n" name="g_weight" value="${fmtIn(Number(g.weight), 4)}"></label>
@@ -466,8 +466,8 @@ export function instForm(key) {
     ${inst.type === 'OPTION' ? `<p class="s4 small muted">${inst.option.right === 'C' ? 'Call' : 'Put'} sobre ${esc(inst.option.underlying)}, strike ${num(Number(inst.option.strike))}, vence ${date(inst.option.expiry)}, ×${inst.option.multiplier}.</p>` : ''}
   </div>
   <h3>Operaciones (${txs.length})</h3>
-  ${txs.length ? `<div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Cartera</th><th>Tipo</th><th class="n">Cant.</th><th class="n">Precio / importe</th></tr></thead><tbody>
-    ${txs.map((t) => `<tr><td>${date(t.date)}</td><td>${esc(s.portfolios.find((p) => p.id === t.pid)?.name || '')}</td><td>${t.kind === 'INCOME' ? FLOW_TYPES[t.sub] : kindLabel(t)}</td><td class="n">${t.kind === 'INCOME' ? '' : qty(t.qty)}</td><td class="n">${money(t.kind === 'INCOME' ? t.amount : t.price, t.ccy)}</td></tr>`).join('')}
+  ${txs.length ? `<div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Cartera</th><th>Tipo</th><th class="n">Cant.</th><th class="n">Precio / importe</th><th></th></tr></thead><tbody>
+    ${txs.map((t) => `<tr><td>${date(t.date)}</td><td>${esc(s.portfolios.find((p) => p.id === t.pid)?.name || '')}</td><td>${t.kind === 'INCOME' ? FLOW_TYPES[t.sub] : kindLabel(t)}</td><td class="n">${t.kind === 'INCOME' ? '' : qty(t.qty)}</td><td class="n">${money(t.kind === 'INCOME' ? t.amount : t.price, t.ccy)}</td><td style="width:1%"><button type="button" class="ghost" data-edit="${t.id}" title="Editar operación">✎</button></td></tr>`).join('')}
   </tbody></table></div>` : ''}`;
   const form = openModal({
     title: esc(label(inst)),
@@ -483,6 +483,7 @@ export function instForm(key) {
   });
   form.querySelector('[data-x="buy"]').addEventListener('click', () => txForm(null, { key }));
   form.querySelector('[data-x="flow"]').addEventListener('click', () => flowForm(null, key));
+  form.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => txForm(s.txs.find((t) => t.id === b.dataset.edit))));
   form.querySelector('[data-x="del"]')?.addEventListener('click', () => {
     delete s.instruments[key]; delete s.quotes.prices[key];
     s.flows = s.flows.filter((x) => x.key !== key);
