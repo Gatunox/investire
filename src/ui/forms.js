@@ -87,6 +87,10 @@ export function confirmDialog({ title = 'Confirmar', message, ok = 'Borrar', dan
 const opt = (v, l, sel) => `<option value="${esc(v)}" ${String(sel) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
 const pfOptions = (sel) => app.state.portfolios.map((p) => opt(p.id, p.name, sel)).join('');
 const ccyOptions = (sel) => ['ARS', 'MEP', 'CCL'].map((k) => opt(k, CCY_LABEL[k], sel)).join('');
+// Carteras del exterior: sólo activos que se operan afuera y sólo dólares (se guardan como CCL)
+const EXT_TYPES = ['STOCK_US', 'OPTION', 'CRYPTO', 'GOLD', 'OTHER'];
+const isExt = (pf) => pf?.country === 'EXT';
+const ccyLabel = (pf, k) => (isExt(pf) && k === 'CCL' ? 'USD' : CCY_LABEL[k]);
 const cashCcyOptions = (sel) => CASH_CCYS.map((k) => opt(k, CCY_LABEL[k], sel)).join('');
 
 function defaultPid() {
@@ -216,10 +220,27 @@ function bindTxForm(f, existing, inst0, preset = {}) {
     if (sel && sel !== '__new' && !accs.some((c) => c.id === sel)) sel = accs[0]?.id || '';
     $(f, '[name="cashId"]').innerHTML = accs.map((c) => opt(c.id, `${c.label || 'Saldo'} (${money(cashBalance(s, c), c.ccy)})`, sel)).join('')
       + opt('', 'No mover efectivo', sel)
-      + (accs.length ? '' : opt('__new', `Crear cuenta en ${CCY_LABEL[ccy]} (empieza en 0)`, sel));
+      + (accs.length ? '' : opt('__new', `Crear cuenta en ${ccyLabel(curPf(), ccy)} (empieza en 0)`, sel));
     const hint = $(f, '#cashhint');
-    hint.textContent = accs.length ? 'compras descuentan; ventas y cobros suman' : `La cartera elegida no tiene una cuenta de efectivo en ${CCY_LABEL[ccy]}.`;
+    hint.textContent = accs.length ? 'compras descuentan; ventas y cobros suman' : `La cartera elegida no tiene una cuenta de efectivo en ${ccyLabel(curPf(), ccy)}.`;
     hint.classList.toggle('warn', !accs.length);
+  }
+
+  // Tipos de activo y monedas según la plaza de la cartera
+  function scopeOptions() {
+    const pf = curPf();
+    if (!inst0) {
+      const types = isExt(pf) ? EXT_TYPES : Object.keys(TYPES);
+      const cur = val(f, 'type');
+      const sel = types.includes(cur) ? cur : types[0];
+      $(f, '[name="type"]').innerHTML = types.map((k) => opt(k, TYPES[k].label, sel)).join('')
+        + (existing ? '' : '<option value="CASH">Efectivo (ingreso / egreso)</option>');
+      if (sel !== cur) $(f, '#symlist').innerHTML = symbolOptions(sel);
+    }
+    const cur = val(f, 'ccy');
+    const ccys = isExt(pf) ? ['CCL'] : ['ARS', 'MEP', 'CCL'];
+    if (existing && !ccys.includes(existing.ccy)) ccys.unshift(existing.ccy); // operación vieja en otra moneda: se conserva
+    $(f, '[name="ccy"]').innerHTML = ccys.map((k) => opt(k, ccyLabel(pf, k), cur)).join('');
   }
 
   // Formas de comisión de la cartera: si hay una sola se usa esa; si hay varias, el usuario elige
@@ -282,6 +303,7 @@ function bindTxForm(f, existing, inst0, preset = {}) {
     const sym = val(f, 'symbol').toUpperCase();
     const q = sym && arQuote(sym);
     if (q) c = q.ccy;
+    if (isExt(pf)) c = 'CCL';
     $(f, '[name="ccy"]').value = c;
   }
 
@@ -389,7 +411,10 @@ function bindTxForm(f, existing, inst0, preset = {}) {
       visibility(); defaultCcy(); hints();
     }
     if (n === 'kind') visibility();
-    if (n === 'pid') defaultCcy();
+    if (n === 'pid') {
+      if (!existing) { $(f, '[name="ccy"]').value = ''; ccyTouched = false; } // la moneda vuelve a sugerirse para la nueva cartera
+      scopeOptions(); visibility(); defaultCcy(); hints();
+    }
     if (n === 'cashId') cashSel = val(f, 'cashId');
     if (n === 'pid' || n === 'ccy' || n === 'type') cashOptions();
     if (n === 'feemode') { feeMode = val(f, 'feemode'); feeOptions(); }
@@ -403,7 +428,7 @@ function bindTxForm(f, existing, inst0, preset = {}) {
     else { for (const n of ['fx_mep', 'fx_ccl']) $(f, `[name="${n}"]`).readOnly = false; $(f, '[name="fx_mep"]').focus(); }
     b.hidden = true;
   }));
-  visibility(); defaultCcy(); hints(); cashOptions(); feeOptions(); calc();
+  scopeOptions(); visibility(); defaultCcy(); hints(); cashOptions(); feeOptions(); calc();
   if (!existing && val(f, 'date') !== today()) onDate();
 }
 
@@ -553,7 +578,7 @@ export function pfForm(existing) {
     <label class="f s2">Nombre<input name="name" value="${esc(p.name || '')}" placeholder="Balanz, IOL, Interactive Brokers, Galicia, Binance…" required></label>
     <label class="f">Tipo<select name="kind">${Object.entries(PORTFOLIO_KINDS).map(([k, l]) => opt(k, l, p.kind)).join('')}</select></label>
     <label class="f">Plaza<select name="country">${opt('AR', 'Argentina', p.country)}${opt('EXT', 'Exterior', p.country)}</select></label>
-    <label class="f s2">Sus dólares son<select name="usd">${opt('MEP', 'USD MEP (dólar local)', p.usd)}${opt('CCL', 'USD CCL / cable (afuera)', p.usd)}</select><span class="hint">Se usa para valuar acciones del exterior, cripto, oro y opciones de esta cartera</span></label>
+    <label class="f s2" data-ar>Sus dólares son<select name="usd">${opt('MEP', 'USD MEP (dólar local)', p.usd)}${opt('CCL', 'USD CCL / cable (afuera)', p.usd)}</select><span class="hint">Se usa para valuar acciones del exterior, cripto, oro y opciones de esta cartera</span></label>
     <fieldset><legend>Comisiones por operación ${info('Cargá sólo las que cobra tu broker; el resto dejalo en 0. Si hay más de una forma cargada (%, por unidad, fijo), al cargar cada operación elegís cuál aplica.')}</legend>
       <label class="f"><span>Comisión % ${info('Porcentaje sobre el monto de la operación. Ej.: 0,5% de una compra de $100.000 = $500.')}</span><input class="n" name="pct" value="${f0.pct ?? 0}" inputmode="decimal"></label>
       <label class="f"><span>Mínimo por orden ${info('Lo menos que cobra el broker por operación. Si la comisión calculada da menos, se cobra este mínimo. Ej.: 0,65 por acción × 1 acción = 0,65; con mínimo 1 se cobra 1.')}</span><input class="n" name="min" value="${f0.min ?? 0}" inputmode="decimal"></label>
@@ -573,8 +598,10 @@ export function pfForm(existing) {
       const name = val(f, 'name').trim();
       if (!name) throw new Error('Poné un nombre');
       const fees = Object.fromEntries(['pct', 'min', 'perUnit', 'fixed', 'marketPct', 'ivaPct'].map((k) => [k, nval(f, k) || 0]));
-      if (val(f, 'country') === 'EXT') { fees.marketPct = 0; fees.ivaPct = 0; } // sólo aplican en Argentina
-      const data = { name, kind: val(f, 'kind'), country: val(f, 'country'), usd: val(f, 'usd'), fees };
+      const ext = val(f, 'country') === 'EXT';
+      if (ext) { fees.marketPct = 0; fees.ivaPct = 0; } // sólo aplican en Argentina
+      // afuera sólo hay dólares; para valuar en pesos se toman como cable (CCL)
+      const data = { name, kind: val(f, 'kind'), country: val(f, 'country'), usd: ext ? 'CCL' : val(f, 'usd'), fees };
       if (existing) Object.assign(existing, data);
       else { s.portfolios.push({ id: uid(), ...data }); }
       toast(existing ? 'Cartera actualizada' : 'Cartera creada');
