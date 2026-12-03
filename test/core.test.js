@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyState, instrumentKey, goldFineOz, quoteFactor, depositFactor, depositMaturity, cryptoClass, cashBalance, cashAccountFor } from '../src/core/model.js';
+import { emptyState, instrumentKey, goldFineOz, quoteFactor, depositFactor, depositMaturity, cryptoClass, cashBalance, cashAccountFor, pfCcys, pfTradeCcys, pfTypes } from '../src/core/model.js';
 import { conv, rateAt, cashFx } from '../src/core/fx.js';
 import { runLedger, avgPrice } from '../src/core/ledger.js';
 import { valuePositions, valueCash, mergeByInstrument, estimateRatio } from '../src/core/valuation.js';
@@ -309,10 +309,11 @@ test('efectivo: compras descuentan, ventas y cobros suman (sólo operaciones lig
   const { s, add } = setup();
   const k = add('STOCK_US', 'KO');
   const b = add('BOND', 'AL30');
-  const cid = cashAccountFor(s, 'p2', 'CCL', '2026-01-01');
-  assert.equal(cashAccountFor(s, 'p2', 'CCL'), cid); // reutiliza la cuenta de esa moneda
-  const acc = s.cash.find((c) => c.id === cid);
-  acc.amount = 10000;
+  assert.equal(cashAccountFor(s, 'p2', 'CCL'), undefined); // no crea cuentas
+  const acc = { id: 'c-usd', pid: 'p2', ccy: 'CCL', amount: 10000 };
+  s.cash.push(acc);
+  const cid = cashAccountFor(s, 'p2', 'MEP'); // otra moneda de la misma familia (dólares)
+  assert.equal(cid, 'c-usd');
   s.txs.push(tx({ pid: 'p2', date: '2026-02-01', kind: 'BUY', key: k, qty: 10, price: 60, ccy: 'CCL', fee: 1, cashId: cid }));
   s.txs.push(tx({ pid: 'p2', date: '2026-03-01', kind: 'SELL', key: k, qty: 4, price: 70, ccy: 'CCL', fee: 1, cashId: cid }));
   s.txs.push(tx({ pid: 'p2', date: '2026-03-15', kind: 'INCOME', sub: 'DIV', key: k, amount: 3, ccy: 'CCL', cashId: cid }));
@@ -337,4 +338,18 @@ test('efectivo en USD billete y EUR: billete según configuración, euro cruzado
   s.cash.push({ id: 'c1', pid: 'p1', label: 'Euros', ccy: 'EUR', amount: 100 }, { id: 'c2', pid: 'p1', label: 'Pesos', ccy: 'ARS', amount: 1000 });
   const v = valueCash(s, null, cashFx({ mep: 1600, ccl: 1700 }, {}));
   assert.deepEqual(v.map((x) => x.missing), [true, false]);
+});
+
+test('monedas de una cartera: elegidas, deducidas de las cuentas y lo que habilitan', () => {
+  const s = emptyState();
+  const ar = { id: 'a', kind: 'broker', country: 'AR', usd: 'MEP' };
+  const caja = { id: 'c', kind: 'custody', country: 'AR', usd: 'MEP', ccys: ['USDB', 'CRYPTO'] };
+  const ext = { id: 'e', kind: 'broker', country: 'EXT', usd: 'CCL', ccys: ['CCL'] };
+  s.portfolios.push(ar, caja, ext);
+  assert.deepEqual(pfCcys(s, ar), ['ARS', 'MEP', 'CCL']); // cartera vieja: las sugeridas
+  assert.deepEqual(pfTradeCcys(s, caja), ['MEP']); // dólares billete: se opera en el dólar de la cartera
+  assert.deepEqual(pfTypes(s, caja), ['CRYPTO', 'GOLD', 'OTHER']);
+  assert.ok(!pfTypes(s, ar).includes('CRYPTO'));
+  assert.deepEqual(pfTypes(s, ext), ['STOCK_US', 'GOLD', 'OPTION', 'OTHER']);
+  assert.deepEqual(pfTradeCcys(s, ext), ['CCL']);
 });

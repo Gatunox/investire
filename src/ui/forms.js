@@ -1,6 +1,7 @@
 // Diálogos: alta/edición de operaciones, instrumentos, carteras, efectivo, cobros.
 import { isDeposit, depositMaturity, depositFactor, TYPES, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, FEE_PRESETS, CEDEAR_RATIOS, CRYPTO_IDS,
-  instrumentKey, unitFactor, uid, today, goldFineOz, CASH_CCYS, CASH_MOVE_KINDS, CASH_CONCEPTS, cashBalance, cashAccountFor } from '../core/model.js';
+  instrumentKey, unitFactor, uid, today, goldFineOz, CASH_CCYS, CASH_MOVE_KINDS, CASH_CONCEPTS, cashBalance, cashAccountFor,
+  ccyFamily, PF_CCYS, pfCcys, pfCcyChoices, defaultPfCcys, pfTradeCcys, pfTypes } from '../core/model.js';
 import { calcFee, inferFee, effectiveFeePct, feeModes } from '../core/fees.js';
 import { market, fxAt, ensureFxHistory, arQuote, cgId } from '../core/quotes.js';
 import { runLedger, sortTxs, TX_KINDS, kindLabel } from '../core/ledger.js';
@@ -87,10 +88,23 @@ export function confirmDialog({ title = 'Confirmar', message, ok = 'Borrar', dan
 const opt = (v, l, sel) => `<option value="${esc(v)}" ${String(sel) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
 const pfOptions = (sel) => app.state.portfolios.map((p) => opt(p.id, p.name, sel)).join('');
 const ccyOptions = (sel) => ['ARS', 'MEP', 'CCL'].map((k) => opt(k, CCY_LABEL[k], sel)).join('');
-// Carteras del exterior: sólo activos que se operan afuera y sólo dólares (se guardan como CCL)
-const EXT_TYPES = ['STOCK_US', 'OPTION', 'CRYPTO', 'GOLD', 'OTHER'];
-const isExt = (pf) => pf?.country === 'EXT';
-const ccyLabel = (pf, k) => (isExt(pf) && k === 'CCL' ? 'USD' : CCY_LABEL[k]);
+// Una cuenta agregada desde Efectivo suma su moneda a las de la cartera
+function addPfCcy(pid, ccy) {
+  const pf = app.state.portfolios.find((p) => p.id === pid);
+  if (pf) pf.ccys = PF_CCYS.filter((k) => k === ccy || pfCcys(app.state, pf).includes(k));
+}
+
+// Nombre de una moneda al elegir las cuentas de una cartera (y nombre de la cuenta que se crea)
+const pfCcyName = (pf, k) => ({ ARS: 'Pesos', MEP: pf.kind === 'wallet' ? 'USD' : 'USD MEP', CCL: pf.country === 'EXT' ? 'USD' : 'USD CCL',
+  USDB: 'USD billete', EUR: 'Euros', CRYPTO: 'Cripto' })[k];
+
+// Nombre de una moneda en una cartera: si opera un solo tipo de dólar (exterior, billeteras, custodia) es "USD"
+const ccyLabel = (pf, k) => {
+  if (k === 'CRYPTO') return 'Cripto';
+  if (k === 'ARS' || k === 'EUR' || k === 'USDB') return CCY_LABEL[k];
+  const usd = pfCcys(app.state, pf).filter((c) => c === 'MEP' || c === 'CCL');
+  return usd.length > 1 ? CCY_LABEL[k] : 'USD';
+};
 const cashCcyOptions = (sel) => CASH_CCYS.map((k) => opt(k, CCY_LABEL[k], sel)).join('');
 
 function defaultPid() {
@@ -214,23 +228,24 @@ function bindTxForm(f, existing, inst0, preset = {}) {
   // Cuentas de efectivo de la cartera en la moneda de la operación
   function cashOptions() {
     const pid = val(f, 'pid'), ccy = val(f, 'ccy');
-    const accs = s.cash.filter((c) => c.pid === pid && c.ccy === ccy);
-    // sin cuenta en esa moneda: por defecto no se mueve el efectivo (evita saldos negativos sin querer)
+    // la de esa moneda primero; los dólares (MEP, CCL, billete) se mueven entre sí uno a uno
+    const accs = s.cash.filter((c) => c.pid === pid && ccyFamily(c.ccy) === ccyFamily(ccy))
+      .sort((a, b) => (b.ccy === ccy) - (a.ccy === ccy));
+    // sin cuenta en esa moneda: no se mueve el efectivo
     let sel = cashSel ?? (accs[0]?.id || '');
-    if (sel && sel !== '__new' && !accs.some((c) => c.id === sel)) sel = accs[0]?.id || '';
+    if (sel && !accs.some((c) => c.id === sel)) sel = accs[0]?.id || '';
     $(f, '[name="cashId"]').innerHTML = accs.map((c) => opt(c.id, `${c.label || 'Saldo'} (${money(cashBalance(s, c), c.ccy)})`, sel)).join('')
-      + opt('', 'No mover efectivo', sel)
-      + (accs.length ? '' : opt('__new', `Crear cuenta en ${ccyLabel(curPf(), ccy)} (empieza en 0)`, sel));
+      + opt('', 'No mover efectivo', sel);
     const hint = $(f, '#cashhint');
-    hint.textContent = accs.length ? 'compras descuentan; ventas y cobros suman' : `La cartera elegida no tiene una cuenta de efectivo en ${ccyLabel(curPf(), ccy)}.`;
+    hint.textContent = accs.length ? 'compras descuentan; ventas y cobros suman' : `La cartera no tiene cuenta en ${ccyLabel(curPf(), ccy)}: agregala en Editar cartera.`;
     hint.classList.toggle('warn', !accs.length);
   }
 
-  // Tipos de activo y monedas según la plaza de la cartera
+  // Tipos de activo y monedas según lo que se eligió al dar de alta la cartera
   function scopeOptions() {
     const pf = curPf();
     if (!inst0) {
-      const types = isExt(pf) ? EXT_TYPES : Object.keys(TYPES);
+      const types = pfTypes(s, pf);
       const cur = val(f, 'type');
       const sel = types.includes(cur) ? cur : types[0];
       $(f, '[name="type"]').innerHTML = types.map((k) => opt(k, TYPES[k].label, sel)).join('')
@@ -238,7 +253,7 @@ function bindTxForm(f, existing, inst0, preset = {}) {
       if (sel !== cur) $(f, '#symlist').innerHTML = symbolOptions(sel);
     }
     const cur = val(f, 'ccy');
-    const ccys = isExt(pf) ? ['CCL'] : ['ARS', 'MEP', 'CCL'];
+    const ccys = [...pfTradeCcys(s, pf)];
     if (existing && !ccys.includes(existing.ccy)) ccys.unshift(existing.ccy); // operación vieja en otra moneda: se conserva
     $(f, '[name="ccy"]').innerHTML = ccys.map((k) => opt(k, ccyLabel(pf, k), cur)).join('');
   }
@@ -303,7 +318,8 @@ function bindTxForm(f, existing, inst0, preset = {}) {
     const sym = val(f, 'symbol').toUpperCase();
     const q = sym && arQuote(sym);
     if (q) c = q.ccy;
-    if (isExt(pf)) c = 'CCL';
+    const tc = pfTradeCcys(s, pf);
+    if (!tc.includes(c)) c = (c === 'ARS' ? tc[0] : tc.find((k) => k !== 'ARS')) || tc[0];
     $(f, '[name="ccy"]').value = c;
   }
 
@@ -506,7 +522,7 @@ function saveTx(f, existing, inst0) {
   }
   if (initial) { tx.initial = true; tx.fee = 0; }
   const cid = val(f, 'cashId');
-  if (kind !== 'EXPIRE' && !initial && cid) tx.cashId = cid === '__new' ? cashAccountFor(s, pid, tx.ccy, tx.date) : cid;
+  if (kind !== 'EXPIRE' && !initial && cid) tx.cashId = cid;
   if (existing) s.txs[s.txs.findIndex((x) => x.id === existing.id)] = tx;
   else s.txs.push(tx);
   // precio inicial: el de mercado si ya está descargado; si no, el de la operación
@@ -574,11 +590,15 @@ export function pfForm(existing) {
   const p = existing || { country: 'AR', usd: 'MEP', kind: 'broker', fees: { ...FEE_PRESETS.AR } };
   const f0 = p.fees || {};
   const eff = existing ? effectiveFeePct(s.txs.filter((t) => t.pid === p.id), s.instruments, unitFactor) : null;
+  let picked = new Set(existing ? pfCcys(s, existing) : defaultPfCcys(p.kind, p.country));
   const body = `<div class="form">
     <label class="f s2">Nombre<input name="name" value="${esc(p.name || '')}" placeholder="Balanz, IOL, Interactive Brokers, Galicia, Binance…" required></label>
     <label class="f">Tipo<select name="kind">${Object.entries(PORTFOLIO_KINDS).map(([k, l]) => opt(k, l, p.kind)).join('')}</select></label>
     <label class="f">Plaza<select name="country">${opt('AR', 'Argentina', p.country)}${opt('EXT', 'Exterior', p.country)}</select></label>
     <label class="f s2" data-ar>Sus dólares son<select name="usd">${opt('MEP', 'USD MEP (dólar local)', p.usd)}${opt('CCL', 'USD CCL / cable (afuera)', p.usd)}</select><span class="hint">Se usa para valuar acciones del exterior, cripto, oro y opciones de esta cartera</span></label>
+    <fieldset><legend>Cuentas y monedas ${info('Elegí en qué monedas opera esta cartera. Cada moneda es una cuenta de efectivo (empieza en 0): las compras la descuentan y las ventas y cobros la suman. Las operaciones sólo ofrecen estas monedas. Cripto habilita cargar criptomonedas (BTC, ETH, USDT…) en esta cartera.')}</legend>
+      <div class="s4 toolbar" id="pfccys"></div>
+    </fieldset>
     <fieldset><legend>Comisiones por operación ${info('Cargá sólo las que cobra tu broker; el resto dejalo en 0. Si hay más de una forma cargada (%, por unidad, fijo), al cargar cada operación elegís cuál aplica.')}</legend>
       <label class="f"><span>Comisión % ${info('Porcentaje sobre el monto de la operación. Ej.: 0,5% de una compra de $100.000 = $500.')}</span><input class="n" name="pct" value="${f0.pct ?? 0}" inputmode="decimal"></label>
       <label class="f"><span>Mínimo por orden ${info('Lo menos que cobra el broker por operación. Si la comisión calculada da menos, se cobra este mínimo. Ej.: 0,65 por acción × 1 acción = 0,65; con mínimo 1 se cobra 1.')}</span><input class="n" name="min" value="${f0.min ?? 0}" inputmode="decimal"></label>
@@ -601,9 +621,22 @@ export function pfForm(existing) {
       const ext = val(f, 'country') === 'EXT';
       if (ext) { fees.marketPct = 0; fees.ivaPct = 0; } // sólo aplican en Argentina
       // afuera sólo hay dólares; para valuar en pesos se toman como cable (CCL)
-      const data = { name, kind: val(f, 'kind'), country: val(f, 'country'), usd: ext ? 'CCL' : val(f, 'usd'), fees };
+      const choices = pfCcyChoices({ kind: val(f, 'kind'), country: val(f, 'country') });
+      const ccys = PF_CCYS.filter((k) => picked.has(k) && choices.includes(k));
+      if (!ccys.length) throw new Error('Elegí al menos una moneda');
+      const data = { name, kind: val(f, 'kind'), country: val(f, 'country'), usd: ext ? 'CCL' : val(f, 'usd'), fees, ccys };
+      const pid = existing?.id || uid();
+      // cuentas de efectivo: una por moneda elegida; las que se quitan sólo si no tienen saldo ni movimientos
+      const fiat = ccys.filter((k) => k !== 'CRYPTO');
+      const drop = s.cash.filter((c) => c.pid === pid && !fiat.includes(c.ccy));
+      const used = drop.find((c) => cashBalance(s, c) !== 0 || s.cashMoves.some((m) => m.cashId === c.id) || s.txs.some((t) => t.cashId === c.id));
+      if (used) throw new Error(`La cuenta "${used.label || CCY_LABEL[used.ccy]}" tiene saldo o movimientos: no se puede quitar ${CCY_LABEL[used.ccy]}`);
+      s.cash = s.cash.filter((c) => !drop.includes(c));
+      for (const k of fiat) {
+        if (!s.cash.some((c) => c.pid === pid && c.ccy === k)) s.cash.push({ id: uid(), pid, label: pfCcyName(data, k), ccy: k, amount: 0, date: today() });
+      }
       if (existing) Object.assign(existing, data);
-      else { s.portfolios.push({ id: uid(), ...data }); }
+      else { s.portfolios.push({ id: pid, ...data }); }
       toast(existing ? 'Cartera actualizada' : 'Cartera creada');
     },
   });
@@ -611,12 +644,21 @@ export function pfForm(existing) {
   form.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => setFees(FEE_PRESETS[b.dataset.preset])));
   form.querySelector('[data-useeff]')?.addEventListener('click', (e) => setFees({ pct: num(Number(e.target.dataset.useeff), 3).replace(',', '.'), marketPct: 0, ivaPct: 0, min: 0, fixed: 0 }));
   const arOnly = () => form.querySelectorAll('[data-ar]').forEach((el) => { el.style.display = val(form, 'country') === 'EXT' ? 'none' : ''; });
+  // monedas: casillas según tipo y plaza; al crear se sugieren las habituales
+  const renderCcys = () => {
+    const shape = { kind: val(form, 'kind'), country: val(form, 'country') };
+    $(form, '#pfccys').innerHTML = pfCcyChoices(shape).map((k) => `<label class="chk"><input type="checkbox" data-ccy="${k}" ${picked.has(k) ? 'checked' : ''}> ${pfCcyName(shape, k)}</label>`).join('')
+      + (shape.kind === 'wallet' || shape.kind === 'custody' ? '<span class="small muted">elegí las que vas a usar</span>' : '');
+  };
+  $(form, '#pfccys').addEventListener('change', (e) => { const k = e.target.dataset.ccy; if (k) e.target.checked ? picked.add(k) : picked.delete(k); });
+  const reshape = () => { if (!existing) picked = new Set(defaultPfCcys(val(form, 'kind'), val(form, 'country'))); renderCcys(); };
+  form.querySelector('[name="kind"]').addEventListener('change', reshape);
   form.querySelector('[name="country"]').addEventListener('change', (e) => {
     form.querySelector('[name="usd"]').value = e.target.value === 'EXT' ? 'CCL' : 'MEP';
     if (!existing) setFees(FEE_PRESETS[e.target.value]);
-    arOnly();
+    arOnly(); reshape();
   });
-  arOnly();
+  arOnly(); renderCcys();
   form.querySelector('[data-x="del"]')?.addEventListener('click', async () => {
     const n = s.txs.filter((t) => t.pid === existing.id).length + s.cash.filter((c) => c.pid === existing.id).length;
     if (!await confirmDialog({ title: 'Borrar cartera', message: `¿Borrar "${existing.name}"${n ? ` y sus ${n} operaciones/saldos` : ''}? No se puede deshacer.` })) return;
@@ -651,6 +693,7 @@ export function cashForm(existing) {
       const data = { pid: val(f, 'pid'), label: val(f, 'label').trim(), ccy: val(f, 'ccy'), amount, date: val(f, 'date') || today() };
       if (existing) Object.assign(existing, data);
       else s.cash.push({ id: uid(), ...data });
+      addPfCcy(data.pid, data.ccy);
     },
   });
 }
@@ -688,6 +731,7 @@ export function cashMoveForm(existing, preset = {}) {
         if (!pid) throw new Error('Primero creá una cartera');
         const acc = { id: uid(), pid, label: val(f, 'label').trim(), ccy: val(f, 'ccy'), amount: 0, date: val(f, 'date') || today() };
         s.cash.push(acc);
+        addPfCcy(pid, acc.ccy);
         cashId = acc.id;
       }
       const data = { cashId, kind: val(f, 'kind'), sub: val(f, 'sub'), date: val(f, 'date') || today(), amount, note: val(f, 'note').trim() };

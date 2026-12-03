@@ -312,11 +312,11 @@ export const actions = {
 
 function demoState() {
   const s = emptyState();
-  const P = (name, kind, country, usd, fees) => { const id = uid(); s.portfolios.push({ id, name, kind, country, usd, fees }); return id; };
-  const ar = P('Broker AR (ejemplo)', 'broker', 'AR', 'MEP', { pct: 0.5, min: 0, perUnit: 0, fixed: 0, marketPct: 0.08, ivaPct: 21 });
-  const ib = P('Broker exterior (ejemplo)', 'broker', 'EXT', 'CCL', { pct: 0, min: 1, perUnit: 0.65, fixed: 0, marketPct: 0, ivaPct: 0 });
-  const wal = P('Billetera cripto', 'wallet', 'EXT', 'CCL', { pct: 0.1, min: 0, perUnit: 0, fixed: 0, marketPct: 0, ivaPct: 0 });
-  const caja = P('Caja fuerte', 'custody', 'AR', 'MEP', { pct: 0, min: 0, perUnit: 0, fixed: 0, marketPct: 0, ivaPct: 0 });
+  const P = (name, kind, country, usd, fees, ccys) => { const id = uid(); s.portfolios.push({ id, name, kind, country, usd, fees, ccys }); return id; };
+  const ar = P('Broker AR (ejemplo)', 'broker', 'AR', 'MEP', { pct: 0.5, min: 0, perUnit: 0, fixed: 0, marketPct: 0.08, ivaPct: 21 }, ['ARS', 'MEP', 'CCL']);
+  const ib = P('Broker exterior (ejemplo)', 'broker', 'EXT', 'CCL', { pct: 0, min: 1, perUnit: 0.65, fixed: 0, marketPct: 0, ivaPct: 0 }, ['CCL']);
+  const wal = P('Billetera cripto', 'wallet', 'EXT', 'CCL', { pct: 0.1, min: 0, perUnit: 0, fixed: 0, marketPct: 0, ivaPct: 0 }, ['CCL', 'CRYPTO']);
+  const caja = P('Caja fuerte', 'custody', 'AR', 'MEP', { pct: 0, min: 0, perUnit: 0, fixed: 0, marketPct: 0, ivaPct: 0 }, ['USDB', 'EUR']);
   const I = (type, symbol, extra = {}) => {
     const key = instrumentKey(type, symbol, extra.option);
     s.instruments[key] = { key, type, symbol, basis: TYPES[type].basis, name: '', ...extra };
@@ -366,7 +366,9 @@ function demoState() {
   s.cash.push(
     { id: uid(), pid: ar, label: 'Pesos', ccy: 'ARS', amount: 850000, date: today() },
     { id: uid(), pid: ar, label: 'Dólares MEP', ccy: 'MEP', amount: 1200, date: today() },
+    { id: uid(), pid: ar, label: 'Dólares CCL', ccy: 'CCL', amount: 0, date: today() },
     { id: uid(), pid: ib, label: 'Dólares', ccy: 'CCL', amount: 3400, date: today() },
+    { id: uid(), pid: wal, label: 'Dólares', ccy: 'CCL', amount: 250, date: today() },
     { id: uid(), pid: caja, label: 'Dólares', ccy: 'USDB', amount: 5000, date: today() },
     { id: uid(), pid: caja, label: 'Euros', ccy: 'EUR', amount: 800, date: today() },
   );

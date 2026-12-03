@@ -65,13 +65,57 @@ export function txCashAmount(state, tx) {
   return tx.kind === 'BUY' ? -(gross + fee) : gross - fee;
 }
 
-// Cuenta de efectivo de una cartera en una moneda; si no hay, la crea (con el nombre de la moneda)
-export function cashAccountFor(state, pid, ccy, date = today()) {
-  const acc = state.cash.find((c) => c.pid === pid && c.ccy === ccy);
-  if (acc) return acc.id;
-  const id = uid();
-  state.cash.push({ id, pid, label: CCY_LABEL[ccy], ccy, amount: 0, date });
-  return id;
+// Familia de una moneda: los dólares (MEP, CCL, billete) se mueven entre sí uno a uno
+export const ccyFamily = (ccy) => (ccy === 'ARS' || ccy === 'EUR' ? ccy : 'USD');
+
+// Cuenta de efectivo de una cartera para una moneda: la de esa moneda o, si no hay, otra de la misma familia.
+// No crea cuentas: se definen al dar de alta la cartera.
+export function cashAccountFor(state, pid, ccy) {
+  const accs = state.cash.filter((c) => c.pid === pid);
+  return (accs.find((c) => c.ccy === ccy) || accs.find((c) => ccyFamily(c.ccy) === ccyFamily(ccy)))?.id;
+}
+
+// ── Monedas de una cartera ────────────────────────────────────────────────
+// Cada moneda elegida es una cuenta de efectivo; CRYPTO habilita cargar criptomonedas.
+export const PF_CCYS = ['ARS', 'MEP', 'CCL', 'USDB', 'EUR', 'CRYPTO'];
+export function pfCcyChoices(pf) {
+  if (pf.kind === 'custody') return ['ARS', 'USDB', 'EUR', 'CRYPTO'];
+  if (pf.country === 'EXT') return ['CCL', 'EUR', 'CRYPTO'];
+  if (pf.kind === 'wallet') return ['ARS', 'MEP', 'EUR', 'CRYPTO'];
+  return ['ARS', 'MEP', 'CCL', 'CRYPTO'];
+}
+// Sugeridas al crear: broker argentino pesos + MEP + CCL; banco pesos + MEP; exterior dólares;
+// billeteras y custodia: las elige el usuario
+export function defaultPfCcys(kind, country) {
+  if (kind === 'wallet' || kind === 'custody') return [];
+  if (country === 'EXT') return ['CCL'];
+  return kind === 'bank' ? ['ARS', 'MEP'] : ['ARS', 'MEP', 'CCL'];
+}
+// Las de la cartera; las carteras anteriores a esta opción se deducen de sus cuentas y operaciones
+export function pfCcys(state, pf) {
+  if (!pf) return [];
+  if (pf.ccys) return pf.ccys;
+  const set = new Set(defaultPfCcys(pf.kind, pf.country));
+  for (const c of state.cash) if (c.pid === pf.id) set.add(c.ccy);
+  if (pf.kind === 'wallet' || state.txs.some((t) => t.pid === pf.id && state.instruments[t.key]?.type === 'CRYPTO')) set.add('CRYPTO');
+  if (!set.size) pfCcyChoices(pf).forEach((k) => set.add(k));
+  return PF_CCYS.filter((k) => set.has(k));
+}
+// Monedas en que se operan activos en esa cartera (ARS, MEP o CCL)
+export function pfTradeCcys(state, pf) {
+  const cc = pfCcys(state, pf);
+  const out = ['ARS', 'MEP', 'CCL'].filter((k) => cc.includes(k));
+  if (!out.some((k) => k !== 'ARS') && (cc.some((k) => k === 'USDB' || k === 'EUR' || k === 'CRYPTO') || !out.length)) out.push(pf?.usd || 'CCL');
+  return out;
+}
+// Tipos de activo que se pueden cargar en la cartera
+export function pfTypes(state, pf) {
+  const crypto = pfCcys(state, pf).includes('CRYPTO');
+  const base = pf?.kind === 'custody' ? ['GOLD', 'OTHER']
+    : pf?.kind === 'wallet' ? ['OTHER']
+    : pf?.country === 'EXT' ? ['STOCK_US', 'OPTION', 'GOLD', 'OTHER']
+    : Object.keys(TYPES).filter((k) => k !== 'CRYPTO');
+  return Object.keys(TYPES).filter((k) => base.includes(k) || (k === 'CRYPTO' && crypto));
 }
 
 export const GRAMS_PER_OZ = 31.1034768;
