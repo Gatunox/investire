@@ -95,7 +95,7 @@ function addPfCcy(pid, ccy) {
 }
 
 // Nombre de una moneda al elegir las cuentas de una cartera (y nombre de la cuenta que se crea)
-const pfCcyName = (pf, k) => ({ ARS: 'Pesos', MEP: pf.kind === 'wallet' ? 'USD' : 'USD MEP', CCL: pf.country === 'EXT' ? 'USD' : 'USD CCL',
+export const pfCcyName = (pf, k) => ({ ARS: 'Pesos', MEP: pf.kind === 'wallet' ? 'USD' : 'USD MEP', CCL: pf.country === 'EXT' ? 'USD' : 'USD CCL',
   USDB: 'USD billete', EUR: 'Euros', CRYPTO: 'Cripto' })[k];
 
 // Nombre de una moneda en una cartera: si opera un solo tipo de dólar (exterior, billeteras, custodia) es "USD"
@@ -595,7 +595,6 @@ export function pfForm(existing) {
     <label class="f s2">Nombre<input name="name" value="${esc(p.name || '')}" placeholder="Balanz, IOL, Interactive Brokers, Galicia, Binance…" required></label>
     <label class="f">Tipo<select name="kind">${Object.entries(PORTFOLIO_KINDS).map(([k, l]) => opt(k, l, p.kind)).join('')}</select></label>
     <label class="f">Plaza<select name="country">${opt('AR', 'Argentina', p.country)}${opt('EXT', 'Exterior', p.country)}</select></label>
-    <label class="f s2" data-ar>Sus dólares son<select name="usd">${opt('MEP', 'USD MEP (dólar local)', p.usd)}${opt('CCL', 'USD CCL / cable (afuera)', p.usd)}</select><span class="hint">Se usa para valuar acciones del exterior, cripto, oro y opciones de esta cartera</span></label>
     <fieldset><legend>Cuentas y monedas ${info('Elegí en qué monedas opera esta cartera. Cada moneda es una cuenta de efectivo (empieza en 0): las compras la descuentan y las ventas y cobros la suman. Las operaciones sólo ofrecen estas monedas. Cripto habilita cargar criptomonedas (BTC, ETH, USDT…) en esta cartera.')}</legend>
       <div class="s4 toolbar" id="pfccys"></div>
     </fieldset>
@@ -620,11 +619,15 @@ export function pfForm(existing) {
       const fees = Object.fromEntries(['pct', 'min', 'perUnit', 'fixed', 'marketPct', 'ivaPct'].map((k) => [k, nval(f, k) || 0]));
       const ext = val(f, 'country') === 'EXT';
       if (ext) { fees.marketPct = 0; fees.ivaPct = 0; } // sólo aplican en Argentina
-      // afuera sólo hay dólares; para valuar en pesos se toman como cable (CCL)
       const choices = pfCcyChoices({ kind: val(f, 'kind'), country: val(f, 'country') });
       const ccys = PF_CCYS.filter((k) => picked.has(k) && choices.includes(k));
       if (!ccys.length) throw new Error('Elegí al menos una moneda');
-      const data = { name, kind: val(f, 'kind'), country: val(f, 'country'), usd: ext ? 'CCL' : val(f, 'usd'), fees, ccys };
+      // dólar para valuar lo que cotiza en USD: afuera cable (CCL); en Argentina el que se eligió, o MEP si están ambos o ninguno
+      const usds = ccys.filter((k) => k === 'MEP' || k === 'CCL');
+      const sameAr = existing?.country === 'AR';
+      const changed = !sameAr || pfCcys(s, existing).join() !== ccys.join();
+      const usd = ext ? 'CCL' : changed && usds.length === 1 ? usds[0] : sameAr ? existing.usd : 'MEP';
+      const data = { name, kind: val(f, 'kind'), country: val(f, 'country'), usd, fees, ccys };
       const pid = existing?.id || uid();
       // cuentas de efectivo: una por moneda elegida; las que se quitan sólo si no tienen saldo ni movimientos
       const fiat = ccys.filter((k) => k !== 'CRYPTO');
@@ -654,7 +657,6 @@ export function pfForm(existing) {
   const reshape = () => { if (!existing) picked = new Set(defaultPfCcys(val(form, 'kind'), val(form, 'country'))); renderCcys(); };
   form.querySelector('[name="kind"]').addEventListener('change', reshape);
   form.querySelector('[name="country"]').addEventListener('change', (e) => {
-    form.querySelector('[name="usd"]').value = e.target.value === 'EXT' ? 'CCL' : 'MEP';
     if (!existing) setFees(FEE_PRESETS[e.target.value]);
     arOnly(); reshape();
   });

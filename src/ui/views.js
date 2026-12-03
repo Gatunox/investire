@@ -1,5 +1,5 @@
 // Vistas: cada pestaña es una función que devuelve HTML a partir del estado.
-import { isDeposit, depositMaturity, cryptoClass, CASH_CONCEPTS, txCashAmount, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor } from '../core/model.js';
+import { pfCcys, isDeposit, depositMaturity, cryptoClass, CASH_CONCEPTS, txCashAmount, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor } from '../core/model.js';
 import { SOURCES, market } from '../core/quotes.js';
 import { kindLabel, sortTxs } from '../core/ledger.js';
 import { cedearRatio, estimateRatio } from '../core/valuation.js';
@@ -10,6 +10,7 @@ import { effectiveFeePct } from '../core/fees.js';
 import { money, signed, pct, num, qty, cls, date, ago, esc } from './fmt.js';
 import { VERSION, app as APP } from '../main.js';
 import { hasPin } from '../core/store.js';
+import { pfCcyName } from './forms.js';
 
 const app_fx = () => APP.fx();
 
@@ -659,7 +660,7 @@ function renderSettings(app, c) {
         ${s.portfolios.length ? `<ul class="s-list">${s.portfolios.map((p, i) => {
           const eff = effectiveFeePct(s.txs.filter((t) => t.pid === p.id), s.instruments, unitFactor);
           return `<li><span class="sw" style="width:9px;height:9px;border-radius:50%;background:${color(i + 1)}"></span>
-            <span class="grow"><b>${esc(p.name)}</b><span class="faint small"> · ${p.country === 'EXT' ? 'Exterior' : 'Argentina'} · ${CCY_LABEL[p.usd]}${eff ? ` · comisión efectiva ${num(eff.pct, 3)}%` : ''}</span></span>
+            <span class="grow"><b>${esc(p.name)}</b><span class="faint small"> · ${p.country === 'EXT' ? 'Exterior' : 'Argentina'} · ${pfCcys(s, p).map((k) => pfCcyName(p, k)).join(', ')}${eff ? ` · comisión efectiva ${num(eff.pct, 3)}%` : ''}</span></span>
             <button class="ghost" data-act="pf-edit" data-id="${p.id}" title="Editar cartera y comisiones">✎</button></li>`;
         }).join('')}</ul>` : '<p class="faint small">No hay carteras.</p>'}
         ${srow('', '<button data-act="pf-new">+ Nueva cartera</button>')}
