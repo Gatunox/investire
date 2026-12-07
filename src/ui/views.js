@@ -122,7 +122,7 @@ function pfBar(app) {
   const all = !s.selection.length;
   return `<div class="pfbar">
     <button class="chip ${all ? 'on' : ''}" data-act="pf-all">Todas combinadas</button>
-    ${s.portfolios.map((p, i) => `<button class="chip ${!all && sel.has(p.id) ? 'on' : ''}" data-act="pf-toggle" data-id="${p.id}" title="Click: sólo esta · ⌘/Ctrl+click: sumar a la selección"><span class="sw" style="background:${color(i + 1)}"></span>${esc(p.name)}<span class="plaza" title="${p.country === 'EXT' ? 'Broker del exterior' : 'Argentina'}">${p.country === 'EXT' ? 'Exterior' : 'AR'}</span></button>`).join('')}
+    ${s.portfolios.map((p, i) => `<button class="chip ${!all && sel.has(p.id) ? 'on' : ''}" data-act="pf-toggle" data-id="${p.id}" title="Click: sólo esta · ⌘/Ctrl+click: sumar a la selección"><span class="sw" style="background:${color(i + 1)}"></span>${esc(p.name)}<span class="plaza" title="${p.country === 'EXT' ? 'Broker del exterior' : 'Argentina'}">${p.country === 'EXT' ? 'Exterior' : 'Arg'}</span></button>`).join('')}
     <button class="chip" data-act="pf-new">+ Cartera</button>
     ${extOnly(s, app.ctx()) ? `<span class="spacer"></span><label class="chk small"><input type="checkbox" data-change="ext-all-ccys" ${s.settings.ui.extAllCcys ? 'checked' : ''}> Ver también en pesos, USD MEP y USD CCL</label>` : ''}
   </div>`;
