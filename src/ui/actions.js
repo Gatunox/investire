@@ -192,6 +192,7 @@ export const actions = {
   'pnl-basis'(el) { app.view.pnlBasis = el.dataset.ccy; app.state.settings.pnlBasis = el.dataset.ccy; app.commit(); },
   'type-filter'(el) { app.view.typeFilter = el.value; app.render(); },
   split(el) { app.view.split = el.checked; app.render(); },
+  'ext-all-ccys'(el) { app.state.settings.ui.extAllCcys = el.checked; app.commit(); },
   'tx-filter'(el) { app.view.txFilter = el.value; app.render(); },
   'report-year'(el) { app.view.reportYear = Number(el.value); app.render(); },
   'ye-edit'(el) { yearEndForm(Number(el.dataset.year)); },

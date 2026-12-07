@@ -54,10 +54,19 @@ function renderLock(app) {
   </div>`;
 }
 
+// Monedas en que se muestran los montos: con sólo carteras del exterior, dólares (CCL);
+// las otras se suman con el botón "Ver también en pesos y MEP"
+let SHOW = CCYS;
+const extOnly = (s, c) => { const pfs = s.portfolios.filter((p) => !c.pids || c.pids.has(p.id)); return pfs.length > 0 && pfs.every((p) => p.country === 'EXT'); };
+const LBL = (k) => (SHOW.length === 1 && k === 'CCL' ? 'USD' : CCY_LABEL[k]);
+// marca de moneda en cada línea de un monto apilado, para distinguir MEP de CCL
+const tag = (k) => (SHOW.length > 1 ? `<span class="ct">${k}</span>` : '');
+
 export function renderApp(app) {
   if (app.locked) return renderLock(app);
   const s = app.state;
   const c = app.ctx();
+  SHOW = extOnly(s, c) && !s.settings.ui.extAllCcys ? ['CCL'] : CCYS;
   const tabs = availableTabs(app, c);
   if (!tabs.some(([id]) => id === app.view.tab)) app.view.tab = 'resumen';
   const tab = app.view.tab;
@@ -113,8 +122,9 @@ function pfBar(app) {
   const all = !s.selection.length;
   return `<div class="pfbar">
     <button class="chip ${all ? 'on' : ''}" data-act="pf-all">Todas combinadas</button>
-    ${s.portfolios.map((p, i) => `<button class="chip ${!all && sel.has(p.id) ? 'on' : ''}" data-act="pf-toggle" data-id="${p.id}" title="Click: sólo esta · ⌘/Ctrl+click: sumar a la selección"><span class="sw" style="background:${color(i + 1)}"></span>${esc(p.name)}</button>`).join('')}
+    ${s.portfolios.map((p, i) => `<button class="chip ${!all && sel.has(p.id) ? 'on' : ''}" data-act="pf-toggle" data-id="${p.id}" title="Click: sólo esta · ⌘/Ctrl+click: sumar a la selección"><span class="sw" style="background:${color(i + 1)}"></span>${esc(p.name)}<span class="plaza" title="${p.country === 'EXT' ? 'Broker del exterior' : 'Argentina'}">${p.country === 'EXT' ? 'Exterior' : 'AR'}</span></button>`).join('')}
     <button class="chip" data-act="pf-new">+ Cartera</button>
+    ${extOnly(s, app.ctx()) ? `<span class="spacer"></span><label class="chk small"><input type="checkbox" data-change="ext-all-ccys" ${s.settings.ui.extAllCcys ? 'checked' : ''}> Ver también en pesos, USD MEP y USD CCL</label>` : ''}
   </div>`;
 }
 
@@ -137,7 +147,7 @@ function kpiCard(c, ccy) {
   const p = t.cost[ccy] ? (t.pnl[ccy] / Math.abs(t.cost[ccy])) * 100 : null;
   const dayPct = t.invested[ccy] ? (t.day[ccy] / (t.invested[ccy] - t.day[ccy])) * 100 : null;
   return `<div class="card kpi">
-    <div class="lbl">Total en ${CCY_LABEL[ccy]}</div>
+    <div class="lbl">Total en ${LBL(ccy)}</div>
     <div class="big">${money(t.total[ccy], ccy, ccy === 'ARS' ? 0 : 2)}</div>
     <dl>
       <dt>Inversiones</dt><dd>${money(t.invested[ccy], ccy)}</dd>
@@ -150,20 +160,26 @@ function kpiCard(c, ccy) {
   </div>`;
 }
 
-function stackBar(items, total) {
+function stackBar(items, total, ccy) {
   if (!total) return '<p class="muted small">Sin valores todavía.</p>';
   const list = items.filter((x) => x.v > 0).sort((a, b) => b.v - a.v);
   return `<div class="stack">${list.map((x) => `<span style="width:${(x.v / total) * 100}%;background:${x.color}" title="${esc(x.label)} ${pct((x.v / total) * 100, 1).replace('+', '')}"></span>`).join('')}</div>
-  <div class="legend">${list.map((x) => `<span><i style="background:${x.color}"></i>${esc(x.label)} <b>${num((x.v / total) * 100, 1)}%</b> <span class="muted">${money(x.v, 'MEP', 0)}</span></span>`).join('')}</div>`;
+  <div class="legend">${list.map((x) => `<span><i style="background:${x.color}"></i>${esc(x.label)} <b>${num((x.v / total) * 100, 1)}%</b> <span class="muted">${money(x.v, ccy, 0)}</span></span>`).join('')}</div>`;
 }
 
 function basisSeg(app, act = 'pnl-basis') {
+  const b = basis(app);
+  if (SHOW.length === 1) return '';
+  return `<span class="seg">${SHOW.map((k) => `<button class="${b === k ? 'on' : ''}" data-act="${act}" data-ccy="${k}">${CCY_LABEL[k]}</button>`).join('')}</span>`;
+}
+
+function basis(app) {
   const b = app.view.pnlBasis || app.state.settings.pnlBasis;
-  return `<span class="seg">${CCYS.map((k) => `<button class="${b === k ? 'on' : ''}" data-act="${act}" data-ccy="${k}">${CCY_LABEL[k]}</button>`).join('')}</span>`;
+  return SHOW.includes(b) ? b : SHOW[0];
 }
 
 function pnlChart(app, c) {
-  const b = app.view.pnlBasis || app.state.settings.pnlBasis;
+  const b = basis(app);
   const g = c.groups.filter((x) => x.hasValue).sort((x, y) => y.pnl[b] - x.pnl[b]);
   if (!g.length) return '<p class="muted small">Aparece cuando haya posiciones con precio.</p>';
   const max = Math.max(...g.map((x) => Math.abs(x.pnl[b]))) || 1;
@@ -183,13 +199,14 @@ function tabResumen(app, c) {
     return `<div class="card empty"><h2>Cartera vacía</h2><p>Cargá tu primer activo con ticker, cantidad y precio promedio, o el efectivo que tenés en bancos y billeteras.</p>
       <div class="toolbar" style="justify-content:center"><button class="primary" data-act="tx-new">Agregar activo</button><button data-act="cash-new">Agregar efectivo</button></div></div>`;
   }
+  const K = SHOW.includes('MEP') ? 'MEP' : SHOW[0]; // moneda de los montos de la composición
   const byType = {};
   for (const g of c.groups) {
     if (!g.hasValue) continue;
     const k = g.inst.type === 'CRYPTO' ? 'CRYPTO:' + cryptoClass(g.inst) : g.inst.type;
-    byType[k] = (byType[k] || 0) + g.value.MEP;
+    byType[k] = (byType[k] || 0) + g.value[K];
   }
-  const cashMEP = c.totals.cash.MEP;
+  const cashMEP = c.totals.cash[K];
   const typeItems = Object.entries(byType).map(([t, v]) => {
     const [type, cls] = t.split(':');
     return cls ? { label: CRYPTO_CLASSES[cls], v, color: CRYPTO_COLOR[cls] } : { label: TYPES[type].label, v, color: color(TYPE_COLOR[type]) };
@@ -197,8 +214,8 @@ function tabResumen(app, c) {
   if (cashMEP > 0) typeItems.push({ label: 'Efectivo', v: cashMEP, color: 'var(--faint)' });
 
   const byPf = {};
-  for (const r of c.rows) if (r.value) byPf[r.pos.pid] = (byPf[r.pos.pid] || 0) + r.value.MEP;
-  for (const x of c.cash) byPf[x.item.pid] = (byPf[x.item.pid] || 0) + (x.value.MEP || 0);
+  for (const r of c.rows) if (r.value) byPf[r.pos.pid] = (byPf[r.pos.pid] || 0) + r.value[K];
+  for (const x of c.cash) byPf[x.item.pid] = (byPf[x.item.pid] || 0) + (x.value[K] || 0);
   const pfItems = s.portfolios.map((p, i) => ({ label: p.name, v: byPf[p.id] || 0, color: color(i + 1) }));
 
   const flows = expandFlows(s, c.pids).filter((f) => (!c.pids || f.parts.length) && f.flow.status !== 'received' && f.flow.date >= today()).slice(0, 6);
@@ -206,9 +223,9 @@ function tabResumen(app, c) {
   const deps = depositMaturities(s, c.positions).slice(0, 4);
 
   const P = {
-    totales: () => `<div class="grid g3 span-all">${CCYS.map((k) => kpiCard(c, k)).join('')}</div>`,
-    composicion: (wide) => `<div class="card${wide}"><div class="card-head"><h2>Composición por tipo</h2></div>${stackBar(typeItems, c.totals.total.MEP)}
-      ${pfItems.filter((x) => x.v > 0).length > 1 ? `<h3>Por cartera</h3>${stackBar(pfItems, c.totals.total.MEP)}` : ''}</div>`,
+    totales: () => `<div class="grid ${SHOW.length > 1 ? 'g3' : 'g1'} span-all">${SHOW.map((k) => kpiCard(c, k)).join('')}</div>`,
+    composicion: (wide) => `<div class="card${wide}"><div class="card-head"><h2>Composición por tipo</h2></div>${stackBar(typeItems, c.totals.total[K], K)}
+      ${pfItems.filter((x) => x.v > 0).length > 1 ? `<h3>Por cartera</h3>${stackBar(pfItems, c.totals.total[K], K)}` : ''}</div>`,
     cobros: (wide) => `<div class="card${wide}"><div class="card-head"><h2>Próximos cobros y vencimientos</h2><span class="spacer"></span><a href="#" data-act="tab" data-tab="cobros">Ver agenda</a></div>
       ${flows.length || exp.length || deps.length ? `<ul class="list-plain">
         ${deps.map((d) => `<li><span class="muted" style="width:80px">${date(d.date)}</span><b>${esc(label(d.inst))}</b><span class="muted">${TYPES[d.inst.type].label}</span><span class="spacer"></span><span class="num">${money(d.amount, d.ccy)}</span></li>`).join('')}
@@ -299,18 +316,18 @@ function priceCell(inst, q, pf) {
 
 function pnlCell(pnl, p) {
   if (!pnl) return '<td class="n faint">—</td>';
-  return `<td class="n stack3">${CCYS.map((k) => `<span class="${cls(pnl[k])}">${signed(pnl[k], k)} <span class="small">${pct(p[k], 1)}</span></span>`).join('')}</td>`;
+  return `<td class="n stack3">${SHOW.map((k) => `<span class="${cls(pnl[k])}">${signed(pnl[k], k)} <span class="small">${pct(p[k], 1)}</span>${tag(k)}</span>`).join('')}</td>`;
 }
 
 function valueCell(v, small = '') {
   if (!v) return '<td class="n faint">—</td>';
-  return `<td class="n stack3 ${small}">${CCYS.map((k) => `<span>${money(v[k], k)}</span>`).join('')}</td>`;
+  return `<td class="n stack3 ${small}">${SHOW.map((k) => `<span>${money(v[k], k)}${tag(k)}</span>`).join('')}</td>`;
 }
 
 // una barra por moneda, a la altura de su línea en Ganancia / pérdida
 function bars3(p, max) {
   if (!p) return '<td class="bar-cell"></td>';
-  return `<td class="bar-cell stack3">${CCYS.map((k) => {
+  return `<td class="bar-cell stack3">${SHOW.map((k) => {
     const v = p[k];
     const w = Number.isFinite(v) ? Math.min(50, (Math.abs(v) / (max || 1)) * 50) : 0;
     return `<span title="${CCY_LABEL[k]}"><span class="minibar"><span class="${v >= 0 ? 'pos' : 'neg'}" style="width:${w}%"></span></span></span>`;
@@ -332,7 +349,7 @@ function tabPosiciones(app, c) {
     : c.groups.map((g) => ({ inst: g.inst, pf: g.pfs[0], pfs: g.pfs, qty: g.qty, basis: g.basis, value: g.hasValue ? g.value : null, pnl: g.hasValue ? g.pnl : null, pct: g.pct, quote: g.quote, key: g.inst.key }));
   if (tf) items = items.filter((x) => x.inst.type === tf);
   const total = c.totals.invested.MEP || 1;
-  const maxPct = Math.max(1, ...items.flatMap((x) => CCYS.map((k) => Math.abs(x.pct?.[k] || 0))));
+  const maxPct = Math.max(1, ...items.flatMap((x) => SHOW.map((k) => Math.abs(x.pct?.[k] || 0))));
 
   const types = Object.keys(TYPES).filter((t) => items.some((x) => x.inst.type === t));
   const sections = types.map((t) => {
@@ -422,15 +439,15 @@ function tabEfectivo(app, c) {
   const s = app.state;
   const pfs = s.portfolios.filter((p) => !c.pids || c.pids.has(p.id));
   const tot = c.totals.cash;
-  return `<div class="grid g3">${CCYS.map((k) => `<div class="card kpi"><div class="lbl">Efectivo en ${CCY_LABEL[k]}</div><div class="big">${money(tot[k], k)}</div></div>`).join('')}</div>
+  return `<div class="grid ${SHOW.length > 1 ? 'g3' : 'g1'}">${SHOW.map((k) => `<div class="card kpi"><div class="lbl">Efectivo en ${LBL(k)}</div><div class="big">${money(tot[k], k)}</div></div>`).join('')}</div>
   <div class="card" style="margin-top:14px">
     <div class="card-head"><h2>Saldos</h2><span class="spacer"></span><button data-act="cash-new">+ Cuenta</button><button class="primary" data-act="cash-move-new">+ Ingreso / egreso</button></div>
     <p class="small muted" style="margin-bottom:10px">Cada cuenta, caja de ahorro, billetera o caja fuerte tiene un saldo inicial; los ingresos (salario, transferencias), egresos (gastos, retiros), compras (descuentan) y ventas o cobros (suman) lo actualizan. Cada operación elige su cuenta en el campo Efectivo; las cargadas antes de esto no mueven el saldo.</p>
     ${pfs.map((p) => {
       const items = c.cash.filter((x) => x.item.pid === p.id);
       return `<h3>${esc(p.name)} <span class="muted small">${PORTFOLIO_KINDS[p.kind] || ''}</span></h3>
-      ${items.length ? `<div class="tbl-wrap"><table><thead><tr><th>Cuenta</th><th class="n">Saldo</th>${CCYS.map((k) => `<th class="n">${CCY_LABEL[k]}</th>`).join('')}<th>Actualizado</th><th></th></tr></thead><tbody>
-        ${items.map((x) => `<tr class="click" data-act="cash-edit" data-id="${x.item.id}"><td><b>${esc(x.item.label || 'Saldo')}</b></td><td class="n">${money(x.balance, x.item.ccy)} <span class="badge">${CCY_LABEL[x.item.ccy]}</span></td>${CCYS.map((k) => `<td class="n">${money(x.value[k], k)}</td>`).join('')}<td class="small muted">${date(x.item.date)}</td><td><button class="ghost" data-act="cash-del" data-id="${x.item.id}">✕</button></td></tr>`).join('')}
+      ${items.length ? `<div class="tbl-wrap"><table><thead><tr><th>Cuenta</th><th class="n">Saldo</th>${SHOW.length > 1 ? SHOW.map((k) => `<th class="n">${CCY_LABEL[k]}</th>`).join('') : ''}<th>Actualizado</th><th></th></tr></thead><tbody>
+        ${items.map((x) => `<tr class="click" data-act="cash-edit" data-id="${x.item.id}"><td><b>${esc(x.item.label || 'Saldo')}</b></td><td class="n">${money(x.balance, x.item.ccy)} <span class="badge">${CCY_LABEL[x.item.ccy]}</span></td>${SHOW.length > 1 ? SHOW.map((k) => `<td class="n">${money(x.value[k], k)}</td>`).join('') : ''}<td class="small muted">${date(x.item.date)}</td><td><button class="ghost" data-act="cash-del" data-id="${x.item.id}">✕</button></td></tr>`).join('')}
       </tbody></table></div>` : '<p class="faint small">Sin saldos.</p>'}`;
     }).join('')}
   </div>

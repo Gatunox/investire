@@ -109,6 +109,7 @@ nav.tabs button.on {
 .chip:hover { color: var(--text); }
 .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
 .chip .sw { width: 8px; height: 8px; border-radius: 50%; }
+.chip .plaza { font-size: 0.625rem; letter-spacing: 0.02em; color: var(--faint); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
 
 main { padding-top: 14px; }
 .grid { display: grid; gap: 14px; }
@@ -165,6 +166,7 @@ td.stack3 > span { display: block; line-height: 1.25rem; white-space: nowrap; }
 td.bar-cell.stack3 > span { display: flex; align-items: center; height: 1.25rem; }
 td.bar-cell .minibar { flex: 1; }
 td.stack3 > span + span { font-size: 0.7188rem; }
+td.stack3 .ct { display: inline-block; width: 2.4em; margin-left: 6px; text-align: left; font-size: 0.625rem; color: var(--faint); }
 .sym-cell b { font-weight: 600; }
 .badge { display: inline-block; font-size: 0.6562rem; padding: 1px 6px; border-radius: 4px; background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); margin-left: 6px; vertical-align: 1px; white-space: nowrap; }
 .badge.warn { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
