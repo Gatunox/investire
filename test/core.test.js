@@ -249,7 +249,7 @@ test('cifrado con PIN: ida y vuelta, PIN incorrecto y sobre sin texto plano', as
   const text = JSON.stringify({ txs: [{ key: 'CEDEAR:AAPL', qty: 100 }], big: 'x'.repeat(200000) });
   const env = await encryptText(text, sess);
   assert.ok(isEnvelope(env));
-  assert.ok(!JSON.stringify(env).includes('AAPL'));
+  assert.ok(!JSON.stringify(env).includes('CEDEAR:AAPL')); // con ':' no puede salir por azar en base64
   const r = await decryptEnvelope(env, '1234');
   assert.equal(r.text, text);
   await assert.rejects(() => decryptEnvelope(env, '1235'), /PIN incorrecto/);
