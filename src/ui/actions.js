@@ -58,6 +58,11 @@ export const actions = {
     const p = app.state.settings.ui.panels.find((x) => x.id === el.dataset.id);
     if (p) { p.on = el.checked; app.commit(); }
   },
+  'pf-move'(el) {
+    const list = app.state.portfolios;
+    const i = list.findIndex((x) => x.id === el.dataset.id);
+    movePf(i, i + Number(el.dataset.dir));
+  },
   'panel-move'(el) {
     const list = app.state.settings.ui.panels;
     const i = list.findIndex((x) => x.id === el.dataset.id);
@@ -216,14 +221,15 @@ export const actions = {
     app.commit();
   },
   'src-toggle'(el) { app.state.settings.sources[el.dataset.id] = el.checked; app.commit(); },
-  'price-manual'(el) {
-    const k = el.dataset.key;
-    const v = parse(el.value);
-    const prev = app.state.quotes.prices[k];
-    if (!(v > 0)) { delete app.state.quotes.prices[k]; app.commit(); return; }
-    app.state.quotes.prices[k] = { price: v, ccy: prev?.ccy || app.state.instruments[k].quoteCcy || TYPES[app.state.instruments[k].type].quote, ts: new Date().toISOString(), src: 'manual' };
-    app.commit();
+  'price-manual'(el) { setManualPrice(el.dataset.key, el.value); },
+  // precio manual: el lápiz de Posiciones abre la edición en la misma celda
+  'price-edit'(el) {
+    app.view.priceEdit = el.dataset.key;
+    app.render();
+    const inp = document.querySelector('input.pe-in');
+    inp?.focus(); inp?.select();
   },
+  'pe-noop'() {}, // un clic en la casilla no abre el instrumento
   'price-ccy'(el) {
     // queda en el instrumento: las próximas actualizaciones respetan la moneda elegida
     app.state.instruments[el.dataset.key].quoteCcy = el.value;
@@ -398,3 +404,54 @@ function closeOption({ pos, inst }, exercised) {
     ...(exercised ? { sub: 'EXERCISE', note: 'Ejercida / asignada' } : { note: 'Venció sin ejercer (OTM)' }),
   };
 }
+
+function setManualPrice(k, text) {
+  const v = parse(text);
+  const prev = app.state.quotes.prices[k];
+  if (!(v > 0)) { delete app.state.quotes.prices[k]; app.commit(); return; }
+  app.state.quotes.prices[k] = { price: v, ccy: prev?.ccy || app.state.instruments[k].quoteCcy || TYPES[app.state.instruments[k].type].quote, ts: new Date().toISOString(), src: 'manual' };
+  app.commit();
+}
+
+// Enter o salir de la casilla guarda; Escape cancela
+function endPriceEdit(inp, save) {
+  if (app.rendering || app.view.priceEdit !== inp.dataset.key) return; // un redibujo no termina la edición
+  app.view.priceEdit = null;
+  if (save && inp.value !== inp.defaultValue) setManualPrice(inp.dataset.key, inp.value);
+  else app.render();
+}
+document.addEventListener('keydown', (e) => {
+  if (!e.target.matches?.('input.pe-in')) return;
+  if (e.key === 'Enter') endPriceEdit(e.target, true);
+  if (e.key === 'Escape') endPriceEdit(e.target, false);
+});
+document.addEventListener('focusout', (e) => { if (e.target.matches?.('input.pe-in')) endPriceEdit(e.target, true); });
+
+// Reordenar carteras: el color de cada una queda fijo (ci) para que no cambie al moverla
+function movePf(i, j) {
+  const list = app.state.portfolios;
+  if (i < 0 || j < 0 || i >= list.length || j >= list.length || i === j) return;
+  list.forEach((p, k) => { p.ci ??= k; });
+  list.splice(j, 0, ...list.splice(i, 1));
+  app.commit();
+}
+// arrastrar los botones de cartera de la barra superior
+let dragPf = null;
+document.addEventListener('dragstart', (e) => {
+  const b = e.target.closest?.('.pfbar [data-act="pf-toggle"]');
+  if (!b) return;
+  dragPf = b.dataset.id;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', dragPf);
+});
+document.addEventListener('dragover', (e) => {
+  if (dragPf && e.target.closest?.('.pfbar [data-act="pf-toggle"]')) e.preventDefault();
+});
+document.addEventListener('drop', (e) => {
+  const b = e.target.closest?.('.pfbar [data-act="pf-toggle"]');
+  if (!dragPf || !b) return;
+  e.preventDefault();
+  const list = app.state.portfolios;
+  movePf(list.findIndex((p) => p.id === dragPf), list.findIndex((p) => p.id === b.dataset.id));
+});
+document.addEventListener('dragend', () => { dragPf = null; });

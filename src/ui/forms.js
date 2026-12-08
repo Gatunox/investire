@@ -639,7 +639,7 @@ export function pfForm(existing) {
         if (!s.cash.some((c) => c.pid === pid && c.ccy === k)) s.cash.push({ id: uid(), pid, label: pfCcyName(data, k), ccy: k, amount: 0, date: today() });
       }
       if (existing) Object.assign(existing, data);
-      else { s.portfolios.push({ id: pid, ...data }); }
+      else { s.portfolios.push({ id: pid, ...data, ci: Math.max(-1, ...s.portfolios.map((x, k) => x.ci ?? k)) + 1 }); }
       toast(existing ? 'Cartera actualizada' : 'Cartera creada');
     },
   });

@@ -31,9 +31,13 @@ export const app = {
     const scroll = this.locked ? 0 : window.scrollY;
     const drawerScroll = root.querySelector('.drawer-body')?.scrollTop || 0;
     const focusId = document.activeElement?.id;
+    const typed = focusId === 'pe-in' ? document.activeElement.value : null; // precio a medio escribir en Posiciones
     applyUI();
+    this.rendering = true;
     root.innerHTML = renderApp(this);
+    this.rendering = false;
     if (focusId) document.getElementById(focusId)?.focus();
+    if (typed != null && document.getElementById('pe-in')) document.getElementById('pe-in').value = typed;
     window.scrollTo(0, scroll);
     const db = root.querySelector('.drawer-body');
     if (db) db.scrollTop = drawerScroll;

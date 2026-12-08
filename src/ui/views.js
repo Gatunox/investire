@@ -22,6 +22,8 @@ const TABS = [
 const TYPE_COLOR = { CEDEAR: 1, STOCK_AR: 2, STOCK_US: 10, BOND: 4, ON: 9, LETRA: 6, CRYPTO: 5, GOLD: 3, OPTION: 7, OTHER: 8, CASH: 8, PF: 9, CAUCION: 6 };
 const CRYPTO_COLOR = { BTC: '#f7931a', ALT: 'var(--c5)', STABLE: '#26a17b' };
 const color = (i) => `var(--c${((i - 1) % 10) + 1})`;
+// cada cartera conserva su color aunque se reordenen
+const pfColor = (s, p) => color((p.ci ?? s.portfolios.indexOf(p)) + 1);
 
 // Tipos que pueden pagar dividendos, cupones, amortizaciones o vencer
 const PAYING = new Set(['CEDEAR', 'STOCK_AR', 'STOCK_US', 'BOND', 'ON', 'LETRA', 'OPTION', 'PF', 'CAUCION']);
@@ -122,7 +124,7 @@ function pfBar(app) {
   const all = !s.selection.length;
   return `<div class="pfbar">
     <button class="chip ${all ? 'on' : ''}" data-act="pf-all">Todas combinadas</button>
-    ${s.portfolios.map((p, i) => `<button class="chip ${!all && sel.has(p.id) ? 'on' : ''}" data-act="pf-toggle" data-id="${p.id}" title="Click: sólo esta · ⌘/Ctrl+click: sumar a la selección"><span class="sw" style="background:${color(i + 1)}"></span>${esc(p.name)}<span class="plaza" title="${p.country === 'EXT' ? 'Broker del exterior' : 'Argentina'}">${p.country === 'EXT' ? 'Exterior' : 'Arg'}</span></button>`).join('')}
+    ${s.portfolios.map((p) => `<button class="chip ${!all && sel.has(p.id) ? 'on' : ''}" data-act="pf-toggle" data-id="${p.id}" draggable="true" title="Click: sólo esta · ⌘/Ctrl+click: sumar a la selección · arrastrá para reordenar"><span class="sw" style="background:${pfColor(s, p)}"></span>${esc(p.name)}<span class="plaza" title="${p.country === 'EXT' ? 'Broker del exterior' : 'Argentina'}">${p.country === 'EXT' ? 'Exterior' : 'Arg'}</span></button>`).join('')}
     <button class="chip" data-act="pf-new">+ Cartera</button>
     ${extOnly(s, app.ctx()) ? `<span class="spacer"></span><label class="chk small"><input type="checkbox" data-change="ext-all-ccys" ${s.settings.ui.extAllCcys ? 'checked' : ''}> Ver también en pesos, USD MEP y USD CCL</label>` : ''}
   </div>`;
@@ -216,7 +218,7 @@ function tabResumen(app, c) {
   const byPf = {};
   for (const r of c.rows) if (r.value) byPf[r.pos.pid] = (byPf[r.pos.pid] || 0) + r.value[K];
   for (const x of c.cash) byPf[x.item.pid] = (byPf[x.item.pid] || 0) + (x.value[K] || 0);
-  const pfItems = s.portfolios.map((p, i) => ({ label: p.name, v: byPf[p.id] || 0, color: color(i + 1) }));
+  const pfItems = s.portfolios.map((p) => ({ label: p.name, v: byPf[p.id] || 0, color: pfColor(s, p) }));
 
   const flows = expandFlows(s, c.pids).filter((f) => (!c.pids || f.parts.length) && f.flow.status !== 'received' && f.flow.date >= today()).slice(0, 6);
   const exp = optionExpiries(s, c.positions).slice(0, 4);
@@ -308,10 +310,11 @@ function priceCell(inst, q, pf) {
     return `<td class="n">${pct((q.price - 1) * 100, 2).replace('+', '')}<span class="sub">${q.src === 'vencido' ? '<span class="badge warn">vencido</span>' : 'devengado · vence ' + date(due).slice(0, 5)}</span></td>`;
   }
   if (!q) return `<td class="n"><span class="badge warn">sin precio</span></td>`;
+  if (APP.view.priceEdit === inst.key) return `<td class="n"><input id="pe-in" class="n pe-in" inputmode="decimal" data-act="pe-noop" data-key="${esc(inst.key)}" value="${String(q.price).replace('.', ',')}" aria-label="Precio"></td>`;
   const ccy = resolveCcy(q.ccy, pf);
   const day = Number.isFinite(q.pct) ? `<span class="${cls(q.pct)}">${pct(q.pct)}</span>` : '';
   const per = TYPES[inst.type].basis === 100 ? ' c/100' : inst.type === 'GOLD' ? '/oz' : '';
-  return `<td class="n" title="${esc(q.src || '')} · ${q.ts ? new Date(q.ts).toLocaleString('es-AR') : ''}">${money(q.price, ccy)}${per}<span class="sub">${day} ${q.src === 'manual' ? '<span class="badge">manual</span>' : ''}</span></td>`;
+  return `<td class="n" title="${esc(q.src || '')} · ${q.ts ? new Date(q.ts).toLocaleString('es-AR') : ''}">${money(q.price, ccy)}${per}<span class="sub">${day} ${q.src === 'manual' ? `<span class="badge">manual</span><button class="ghost pe" data-act="price-edit" data-key="${esc(inst.key)}" title="Editar precio">✎</button>` : ''}</span></td>`;
 }
 
 function pnlCell(pnl, p) {
@@ -676,8 +679,10 @@ function renderSettings(app, c) {
         <div class="s-body">
         ${s.portfolios.length ? `<ul class="s-list">${s.portfolios.map((p, i) => {
           const eff = effectiveFeePct(s.txs.filter((t) => t.pid === p.id), s.instruments, unitFactor);
-          return `<li><span class="sw" style="width:9px;height:9px;border-radius:50%;background:${color(i + 1)}"></span>
+          return `<li><span class="sw" style="width:9px;height:9px;border-radius:50%;background:${pfColor(s, p)}"></span>
             <span class="grow"><b>${esc(p.name)}</b><span class="faint small"> · ${p.country === 'EXT' ? 'Exterior' : 'Argentina'} · ${pfCcys(s, p).map((k) => pfCcyName(p, k)).join(', ')}${eff ? ` · comisión efectiva ${num(eff.pct, 3)}%` : ''}</span></span>
+            <button class="ghost" data-act="pf-move" data-id="${p.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''} title="Subir">↑</button>
+            <button class="ghost" data-act="pf-move" data-id="${p.id}" data-dir="1" ${i === s.portfolios.length - 1 ? 'disabled' : ''} title="Bajar">↓</button>
             <button class="ghost" data-act="pf-edit" data-id="${p.id}" title="Editar cartera y comisiones">✎</button></li>`;
         }).join('')}</ul>` : '<p class="faint small">No hay carteras.</p>'}
         ${srow('', '<button data-act="pf-new">+ Nueva cartera</button>')}

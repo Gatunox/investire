@@ -339,3 +339,6 @@ html[data-width="full"] .wrap { max-width: none; }
 .lock-card input { text-align: center; font-size: 1.125rem; letter-spacing: 0.3em; height: 2.75rem; }
 .lock-card button { width: 100%; justify-content: center; height: 2.5rem; }
 .lock-err { color: var(--neg); min-height: 1.2em; }
+/* lápiz para editar un precio manual en Posiciones */
+button.pe { padding: 0 4px; margin-left: 2px; font-size: 0.75rem; line-height: 1; }
+input.pe-in { width: 110px; padding: 3px 6px; }
