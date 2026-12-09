@@ -181,9 +181,19 @@ function basis(app) {
   return SHOW.includes(b) ? b : SHOW[0];
 }
 
+// mismo activo en distintos instrumentos (TSLA en CEDEAR y en el exterior) cuenta como uno
+const assetOf = (i) => (['CEDEAR', 'STOCK_US', 'STOCK_AR'].includes(i.type) ? i.symbol.toUpperCase() : i.key);
+
 function pnlChart(app, c) {
   const b = basis(app);
-  const g = c.groups.filter((x) => x.hasValue).sort((x, y) => y.pnl[b] - x.pnl[b]);
+  const by = new Map();
+  for (const x of c.groups.filter((y) => y.hasValue)) {
+    const k = assetOf(x.inst);
+    const a = by.get(k);
+    by.set(k, a ? { ...a, n: a.n + 1, pnl: add(a.pnl, x.pnl), basis: add(a.basis, x.basis) } : { inst: x.inst, n: 1, pnl: x.pnl, basis: x.basis, pct: x.pct });
+  }
+  const g = [...by.values()].map((x) => (x.n > 1 ? { ...x, pct: Object.fromEntries(CCYS.map((k) => [k, x.basis[k] ? (x.pnl[k] / Math.abs(x.basis[k])) * 100 : null])) } : x))
+    .sort((x, y) => y.pnl[b] - x.pnl[b]);
   if (!g.length) return '<p class="muted small">Aparece cuando haya posiciones con precio.</p>';
   const max = Math.max(...g.map((x) => Math.abs(x.pnl[b]))) || 1;
   return `<div class="pnl-list">${g.map((x) => {
@@ -403,8 +413,6 @@ function posTable(app, c, all) {
 
   let sections;
   if (byAsset) {
-    // mismo activo en distintos instrumentos (TSLA en CEDEAR y en el exterior) va junto
-    const assetOf = (i) => (['CEDEAR', 'STOCK_US', 'STOCK_AR'].includes(i.type) ? i.symbol.toUpperCase() : i.key);
     const groups = new Map();
     for (const x of items) { const k = assetOf(x.inst); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
     sections = [...groups.entries()]
