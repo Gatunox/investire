@@ -378,7 +378,9 @@ function posTable(app, c, all) {
   if (tf) items = items.filter((x) => x.inst.type === tf);
   const t = c.totals;
   const byAsset = s.settings.ui.posGroup === 'asset';
-  const cashRows = tf ? [] : c.cash.filter((x) => x.balance);
+  const pfName = (id) => s.portfolios.find((p) => p.id === id)?.name || '';
+  const cashRows = tf ? [] : c.cash.filter((x) => x.balance)
+    .sort((a, z) => (a.item.label || 'Saldo').localeCompare(z.item.label || 'Saldo', 'es') || pfName(a.item.pid).localeCompare(pfName(z.item.pid), 'es'));
   // el peso se calcula sobre inversiones + efectivo
   const total = (t.invested.MEP + (tf ? 0 : t.cash.MEP)) || 1;
   const w = (v, small = '') => `<td class="n ${small}">${num((v / total) * 100, 1)}%</td>`;
@@ -399,10 +401,12 @@ function posTable(app, c, all) {
     </tr>`;
   };
   const sumOf = (list) => list.reduce((a, x) => (x.value ? { v: add(a.v, x.value), p: add(a.p, x.pnl), c: add(a.c, x.basis) } : a), { v: { ...ZERO }, p: { ...ZERO }, c: { ...ZERO } });
-  const byValue = (a, z) => (z.value?.MEP || 0) - (a.value?.MEP || 0);
+  // orden alfabético por ticker; a igual ticker, por tipo y cartera
+  const key = (x) => [label(x.inst), TYPES[x.inst.type].label, x.pfs.map((p) => p?.name || '').join()];
+  const byName = (a, z) => { const ka = key(a), kz = key(z); for (let i = 0; i < ka.length; i++) { const d = ka[i].localeCompare(kz[i], 'es', { numeric: true }); if (d) return d; } return 0; };
   // sección: título, filas y subtotal (sin encabezado ni subtotal si es una sola fila y se agrupa por activo)
   const section = (title, list) => {
-    list.sort(byValue);
+    list.sort(byName);
     if (byAsset && list.length === 1) return row(list[0]);
     const sub = sumOf(list);
     const subPct = Object.fromEntries(CCYS.map((k) => [k, sub.c[k] ? (sub.p[k] / Math.abs(sub.c[k])) * 100 : null]));
@@ -415,10 +419,9 @@ function posTable(app, c, all) {
   if (byAsset) {
     const groups = new Map();
     for (const x of items) { const k = assetOf(x.inst); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
-    sections = [...groups.entries()]
-      .map(([k, list]) => ({ k, list, v: list.reduce((a, x) => a + (x.value?.MEP || 0), 0) }))
-      .sort((a, z) => z.v - a.v)
-      .map((g) => section(label(g.list[0].inst), g.list)).join('');
+    sections = [...groups.values()]
+      .sort((a, z) => label(a[0].inst).localeCompare(label(z[0].inst), 'es', { numeric: true }))
+      .map((list) => section(label(list[0].inst), list)).join('');
   } else {
     sections = Object.keys(TYPES).filter((ty) => items.some((x) => x.inst.type === ty))
       .map((ty) => section(TYPES[ty].label, items.filter((x) => x.inst.type === ty))).join('');
