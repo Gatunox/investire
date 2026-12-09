@@ -197,6 +197,16 @@ export const actions = {
   'pnl-basis'(el) { app.view.pnlBasis = el.dataset.ccy; app.state.settings.pnlBasis = el.dataset.ccy; app.commit(); },
   'type-filter'(el) { app.view.typeFilter = el.value; app.render(); },
   split(el) { app.view.split = el.checked; app.render(); },
+  'pos-ccy'(el) {
+    const ui = app.state.settings.ui;
+    const on = el.closest('.seg').querySelectorAll('button.on');
+    const cur = [...on].map((b) => b.dataset.ccy);
+    const k = el.dataset.ccy;
+    if (cur.includes(k) && cur.length === 1) return; // siempre al menos una
+    const next = cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k];
+    ui.posCcys = CCYS.filter((x) => next.includes(x));
+    app.commit();
+  },
   'ext-all-ccys'(el) { app.state.settings.ui.extAllCcys = el.checked; app.commit(); },
   'tx-filter'(el) { app.view.txFilter = el.value; app.render(); },
   'report-year'(el) { app.view.reportYear = Number(el.value); app.render(); },

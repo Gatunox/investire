@@ -62,7 +62,8 @@ let SHOW = CCYS;
 const extOnly = (s, c) => { const pfs = s.portfolios.filter((p) => !c.pids || c.pids.has(p.id)); return pfs.length > 0 && pfs.every((p) => p.country === 'EXT'); };
 const LBL = (k) => (SHOW.length === 1 && k === 'CCL' ? 'USD' : CCY_LABEL[k]);
 // marca de moneda en cada línea de un monto apilado, para distinguir MEP de CCL
-const tag = (k) => (SHOW.length > 1 ? `<span class="ct">${k}</span>` : '');
+let TAGS = false;
+const tag = (k) => (TAGS || SHOW.length > 1 ? `<span class="ct">${k}</span>` : '');
 
 export function renderApp(app) {
   if (app.locked) return renderLock(app);
@@ -337,7 +338,21 @@ function bars3(p, max) {
   }).join('')}</td>`;
 }
 
+// Posiciones muestra sólo las monedas elegidas con el selector (al menos una)
 function tabPosiciones(app, c) {
+  const all = SHOW;
+  const pick = (app.state.settings.ui.posCcys || [basis(app)]).filter((k) => all.includes(k));
+  SHOW = pick.length ? pick : [basis(app)];
+  TAGS = all.length > 1;
+  try { return posTable(app, c, all); } finally { SHOW = all; TAGS = false; }
+}
+
+function posCcySeg(all) {
+  if (all.length === 1) return '';
+  return `<span class="seg" title="Monedas a mostrar">${all.map((k) => `<button class="${SHOW.includes(k) ? 'on' : ''}" data-act="pos-ccy" data-ccy="${k}" aria-pressed="${SHOW.includes(k)}">${CCY_LABEL[k]}</button>`).join('')}</span>`;
+}
+
+function posTable(app, c, all) {
   const s = app.state;
   const combined = !c.pids || c.pids.size > 1;
   const split = app.view.split || !combined;
@@ -384,6 +399,7 @@ function tabPosiciones(app, c) {
       <h2>Posiciones</h2>
       <span class="spacer"></span>
       <select data-change="type-filter" style="width:auto"><option value="">Todos los tipos</option>${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${tf === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
+      ${posCcySeg(all)}
       ${combined ? `<label class="chk small"><input type="checkbox" data-change="split" ${app.view.split ? 'checked' : ''}> Detallar por cartera</label>` : ''}
       <button class="ghost" data-act="settings-open" data-sec="distribucion" title="Elegir columnas">Columnas</button>
       <button class="primary" data-act="tx-new">+ Agregar</button>
@@ -393,7 +409,7 @@ function tabPosiciones(app, c) {
         ${col.value ? '<th class="n">Valor</th>' : ''}
         ${col.pnl ? '<th class="n">Ganancia / pérdida</th>' : ''}${col.bar ? '<th></th>' : ''}${col.weight ? '<th class="n">Peso</th>' : ''}</tr></thead>
       <tbody>${sections}</tbody>
-      <tfoot><tr><td colspan="${lead}">Total inversiones</td>${col.value ? valueCell(t.invested) : ''}${col.pnl ? pnlCell(t.pnl, tPct) : ''}${col.bar ? '<td></td>' : ''}${col.weight ? '<td></td>' : ''}</tr></tfoot>
+      <tfoot><tr><td colspan="${lead}">Total inversiones</td>${col.value ? valueCell(t.invested) : ''}${col.pnl ? pnlCell(t.pnl, tPct) : ''}${col.bar ? '<td></td>' : ''}${col.weight ? '<td class="n">100%</td>' : ''}</tr></tfoot>
     </table></div>` : '<p class="muted">No hay posiciones abiertas.</p>'}
   </div>`;
 }
