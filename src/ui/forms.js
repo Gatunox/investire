@@ -10,7 +10,7 @@ import { yearEndBasis } from '../core/report.js';
 import { expandFlows } from '../core/flows.js';
 import { num, qty, money, esc, parse, date } from './fmt.js';
 import { label } from './views.js';
-import { app, toast } from '../main.js';
+import { app, toast, refreshQuotes } from '../main.js';
 import { checkPin, setPin, removePin } from '../core/store.js';
 
 const $ = (root, sel) => root.querySelector(sel);
@@ -535,6 +535,8 @@ function saveTx(f, existing, inst0) {
     const tccy = inst.type === 'GOLD' ? null : tx.ccy;
     if (tccy) s.quotes.prices[inst.key] = { price: tx.price, ccy: tccy, ts: new Date().toISOString(), src: 'manual' };
   }
+  // sin precio de mercado todavía (p. ej. primer activo de BYMA): traerlo ahora; reemplaza al de la operación
+  if (!live && (src === 'ar' || src === 'us') && !inst.pinManual) setTimeout(() => refreshQuotes({ force: true }));
   toast(existing ? 'Operación actualizada' : 'Operación agregada');
 }
 

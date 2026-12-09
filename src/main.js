@@ -103,10 +103,10 @@ export function toast(msg, ms = 2600) {
 }
 
 // ── cotizaciones ──────────────────────────────────────────────────────────
-export async function refreshQuotes({ manualClick = false } = {}) {
+export async function refreshQuotes({ manualClick = false, force = false } = {}) {
   const s = app.state;
   if (app.busy || app.locked) return;
-  if (s.settings.refresh === 'manual' && !manualClick) return;
+  if (s.settings.refresh === 'manual' && !manualClick && !force) return;
   app.busy = true;
   app.render();
   try {
