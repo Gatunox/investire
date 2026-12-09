@@ -366,50 +366,84 @@ function posTable(app, c, all) {
     ? c.rows.map((r) => ({ inst: r.inst, pf: r.pf, pfs: [r.pf], qty: r.pos.qty, basis: r.pos.basis, value: r.value, pnl: r.pnl, pct: r.pct, quote: r.quote, key: r.pos.id }))
     : c.groups.map((g) => ({ inst: g.inst, pf: g.pfs[0], pfs: g.pfs, qty: g.qty, basis: g.basis, value: g.hasValue ? g.value : null, pnl: g.hasValue ? g.pnl : null, pct: g.pct, quote: g.quote, key: g.inst.key }));
   if (tf) items = items.filter((x) => x.inst.type === tf);
-  const total = c.totals.invested.MEP || 1;
+  const t = c.totals;
+  const byAsset = s.settings.ui.posGroup === 'asset';
+  const cashRows = tf ? [] : c.cash.filter((x) => x.balance);
+  // el peso se calcula sobre inversiones + efectivo
+  const total = (t.invested.MEP + (tf ? 0 : t.cash.MEP)) || 1;
+  const w = (v, small = '') => `<td class="n ${small}">${num((v / total) * 100, 1)}%</td>`;
   const maxPct = Math.max(1, ...items.flatMap((x) => SHOW.map((k) => Math.abs(x.pct?.[k] || 0))));
 
-  const types = Object.keys(TYPES).filter((t) => items.some((x) => x.inst.type === t));
-  const sections = types.map((t) => {
-    const list = items.filter((x) => x.inst.type === t).sort((a, z) => (z.value?.MEP || 0) - (a.value?.MEP || 0));
-    const sub = list.reduce((a, x) => (x.value ? { v: add(a.v, x.value), p: add(a.p, x.pnl), c: add(a.c, x.basis) } : a), { v: { ...ZERO }, p: { ...ZERO }, c: { ...ZERO } });
+  const row = (x) => {
+    const nccy = nativeCcy(x.inst, x.pf, x.quote);
+    const avg = x.qty ? x.basis[nccy] / x.qty / unitFactor(x.inst) : 0;
+    return `<tr class="click" data-act="inst-open" data-key="${esc(x.inst.key)}">
+      <td class="sym-cell"><b>${esc(label(x.inst))}</b>${byAsset ? `<span class="sub">${TYPES[x.inst.type].label}</span>` : ''}${x.inst.name && x.inst.type !== 'GOLD' && !isDeposit(x.inst) ? `<span class="sub">${esc(x.inst.name)}</span>` : ''}${combined ? `<span class="sub">${x.pfs.map((p) => esc(p?.name)).join(' · ')}</span>` : ''}</td>
+      ${qtyCell(x.inst, x.qty)}
+      ${col.avg && isDeposit(x.inst) ? '<td class="n faint">—</td>' : ''}${col.avg && !isDeposit(x.inst) ? `<td class="n">${money(avg, nccy)}${TYPES[x.inst.type].basis === 100 ? ' c/100' : ''}</td>` : ''}
+      ${col.price ? priceCell(x.inst, x.quote, x.pf) : ''}
+      ${col.value ? valueCell(x.value) : ''}
+      ${col.pnl ? pnlCell(x.pnl, x.pct || {}) : ''}
+      ${col.bar ? bars3(x.pnl && x.pct, maxPct) : ''}
+      ${col.weight ? (x.value ? w(x.value.MEP) : '<td></td>') : ''}
+    </tr>`;
+  };
+  const sumOf = (list) => list.reduce((a, x) => (x.value ? { v: add(a.v, x.value), p: add(a.p, x.pnl), c: add(a.c, x.basis) } : a), { v: { ...ZERO }, p: { ...ZERO }, c: { ...ZERO } });
+  const byValue = (a, z) => (z.value?.MEP || 0) - (a.value?.MEP || 0);
+  // sección: título, filas y subtotal (sin encabezado ni subtotal si es una sola fila y se agrupa por activo)
+  const section = (title, list) => {
+    list.sort(byValue);
+    if (byAsset && list.length === 1) return row(list[0]);
+    const sub = sumOf(list);
     const subPct = Object.fromEntries(CCYS.map((k) => [k, sub.c[k] ? (sub.p[k] / Math.abs(sub.c[k])) * 100 : null]));
-    return `<tr><td colspan="${ncols}" style="padding-top:14px"><b>${TYPES[t].label}</b> <span class="muted small">${list.length}</span></td></tr>
-      ${list.map((x) => {
-        const nccy = nativeCcy(x.inst, x.pf, x.quote);
-        const avg = x.qty ? x.basis[nccy] / x.qty / unitFactor(x.inst) : 0;
-        return `<tr class="click" data-act="inst-open" data-key="${esc(x.inst.key)}">
-          <td class="sym-cell"><b>${esc(label(x.inst))}</b>${x.inst.name && x.inst.type !== 'GOLD' && !isDeposit(x.inst) ? `<span class="sub">${esc(x.inst.name)}</span>` : ''}${combined ? `<span class="sub">${x.pfs.map((p) => esc(p?.name)).join(' · ')}</span>` : ''}</td>
-          ${qtyCell(x.inst, x.qty)}
-          ${col.avg && isDeposit(x.inst) ? '<td class="n faint">—</td>' : ''}${col.avg && !isDeposit(x.inst) ? `<td class="n">${money(avg, nccy)}${TYPES[x.inst.type].basis === 100 ? ' c/100' : ''}</td>` : ''}
-          ${col.price ? priceCell(x.inst, x.quote, x.pf) : ''}
-          ${col.value ? valueCell(x.value) : ''}
-          ${col.pnl ? pnlCell(x.pnl, x.pct || {}) : ''}
-          ${col.bar ? bars3(x.pnl && x.pct, maxPct) : ''}
-          ${col.weight ? `<td class="n">${x.value ? num((x.value.MEP / total) * 100, 1) + '%' : ''}</td>` : ''}
-        </tr>`;
-      }).join('')}
-      <tr class="muted"><td colspan="${lead}" class="small">Subtotal ${TYPES[t].label}</td>${col.value ? valueCell(sub.v, 'small') : ''}${col.pnl ? pnlCell(sub.p, subPct) : ''}${col.bar ? '<td></td>' : ''}${col.weight ? `<td class="n small">${num((sub.v.MEP / total) * 100, 1)}%</td>` : ''}</tr>`;
-  }).join('');
+    return `<tr><td colspan="${ncols}" style="padding-top:14px"><b>${esc(title)}</b> <span class="muted small">${list.length}</span></td></tr>
+      ${list.map(row).join('')}
+      <tr class="muted"><td colspan="${lead}" class="small">Subtotal ${esc(title)}</td>${col.value ? valueCell(sub.v, 'small') : ''}${col.pnl ? pnlCell(sub.p, subPct) : ''}${col.bar ? '<td></td>' : ''}${col.weight ? w(sub.v.MEP, 'small') : ''}</tr>`;
+  };
 
-  const t = c.totals;
+  let sections;
+  if (byAsset) {
+    // mismo activo en distintos instrumentos (TSLA en CEDEAR y en el exterior) va junto
+    const assetOf = (i) => (['CEDEAR', 'STOCK_US', 'STOCK_AR'].includes(i.type) ? i.symbol.toUpperCase() : i.key);
+    const groups = new Map();
+    for (const x of items) { const k = assetOf(x.inst); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
+    sections = [...groups.entries()]
+      .map(([k, list]) => ({ k, list, v: list.reduce((a, x) => a + (x.value?.MEP || 0), 0) }))
+      .sort((a, z) => z.v - a.v)
+      .map((g) => section(label(g.list[0].inst), g.list)).join('');
+  } else {
+    sections = Object.keys(TYPES).filter((ty) => items.some((x) => x.inst.type === ty))
+      .map((ty) => section(TYPES[ty].label, items.filter((x) => x.inst.type === ty))).join('');
+  }
+
+  const cashSection = cashRows.length ? `<tr><td colspan="${ncols}" style="padding-top:14px"><b>Efectivo</b> <span class="muted small">${cashRows.length}</span></td></tr>
+    ${cashRows.map((x) => `<tr class="click" data-act="cash-edit" data-id="${x.item.id}">
+      <td class="sym-cell"><b>${esc(x.item.label || 'Saldo')}</b>${combined ? `<span class="sub">${esc(s.portfolios.find((p) => p.id === x.item.pid)?.name || '')}</span>` : ''}</td>
+      <td class="n">${money(x.balance, x.item.ccy)}</td>
+      ${col.avg ? '<td></td>' : ''}${col.price ? '<td></td>' : ''}
+      ${col.value ? valueCell(x.value) : ''}${col.pnl ? '<td></td>' : ''}${col.bar ? '<td></td>' : ''}${col.weight ? w(x.value.MEP) : ''}
+    </tr>`).join('')}
+    <tr class="muted"><td colspan="${lead}" class="small">Subtotal Efectivo</td>${col.value ? valueCell(t.cash, 'small') : ''}${col.pnl ? '<td></td>' : ''}${col.bar ? '<td></td>' : ''}${col.weight ? w(t.cash.MEP, 'small') : ''}</tr>` : '';
+
   const tPct = Object.fromEntries(CCYS.map((k) => [k, t.cost[k] ? (t.pnl[k] / Math.abs(t.cost[k])) * 100 : null]));
   return `${banners(c)}<div class="card">
     <div class="card-head">
       <h2>Posiciones</h2>
       <span class="spacer"></span>
+      <select data-change="pos-group" style="width:auto" aria-label="Agrupar"><option value="type">Agrupar por tipo</option><option value="asset" ${byAsset ? 'selected' : ''}>Agrupar por activo</option></select>
       <select data-change="type-filter" style="width:auto"><option value="">Todos los tipos</option>${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${tf === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
       ${posCcySeg(all)}
       ${combined ? `<label class="chk small"><input type="checkbox" data-change="split" ${app.view.split ? 'checked' : ''}> Detallar por cartera</label>` : ''}
       <button class="ghost" data-act="settings-open" data-sec="distribucion" title="Elegir columnas">Columnas</button>
       <button class="primary" data-act="tx-new">+ Agregar</button>
     </div>
-    ${items.length ? `<div class="tbl-wrap"><table>
+    ${items.length || cashRows.length ? `<div class="tbl-wrap"><table>
       <thead><tr><th>Activo</th><th class="n">Cantidad</th>${col.avg ? '<th class="n">Precio prom.</th>' : ''}${col.price ? '<th class="n">Precio</th>' : ''}
         ${col.value ? '<th class="n">Valor</th>' : ''}
         ${col.pnl ? '<th class="n">Ganancia / pérdida</th>' : ''}${col.bar ? '<th></th>' : ''}${col.weight ? '<th class="n">Peso</th>' : ''}</tr></thead>
-      <tbody>${sections}</tbody>
-      <tfoot><tr><td colspan="${lead}">Total inversiones</td>${col.value ? valueCell(t.invested) : ''}${col.pnl ? pnlCell(t.pnl, tPct) : ''}${col.bar ? '<td></td>' : ''}${col.weight ? '<td class="n">100%</td>' : ''}</tr></tfoot>
+      <tbody>${sections}${cashSection}</tbody>
+      <tfoot><tr><td colspan="${lead}">Total inversiones</td>${col.value ? valueCell(t.invested) : ''}${col.pnl ? pnlCell(t.pnl, tPct) : ''}${col.bar ? '<td></td>' : ''}${col.weight ? w(t.invested.MEP) : ''}</tr>
+      ${cashRows.length ? `<tr><td colspan="${lead}">Total con efectivo</td>${col.value ? valueCell(add(t.invested, t.cash)) : ''}${col.pnl ? '<td></td>' : ''}${col.bar ? '<td></td>' : ''}${col.weight ? '<td class="n">100%</td>' : ''}</tr>` : ''}</tfoot>
     </table></div>` : '<p class="muted">No hay posiciones abiertas.</p>'}
   </div>`;
 }

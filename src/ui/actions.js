@@ -197,6 +197,7 @@ export const actions = {
   'pnl-basis'(el) { app.view.pnlBasis = el.dataset.ccy; app.state.settings.pnlBasis = el.dataset.ccy; app.commit(); },
   'type-filter'(el) { app.view.typeFilter = el.value; app.render(); },
   split(el) { app.view.split = el.checked; app.render(); },
+  'pos-group'(el) { app.state.settings.ui.posGroup = el.value; app.commit(); },
   'pos-ccy'(el) {
     const ui = app.state.settings.ui;
     const on = el.closest('.seg').querySelectorAll('button.on');
