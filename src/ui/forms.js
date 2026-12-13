@@ -3,7 +3,7 @@ import { isDeposit, depositMaturity, depositFactor, TYPES, CCY_LABEL, FLOW_TYPES
   instrumentKey, unitFactor, uid, today, goldFineOz, CASH_CCYS, CASH_MOVE_KINDS, CASH_CONCEPTS, cashBalance, cashAccountFor,
   ccyFamily, PF_CCYS, pfCcys, pfCcyChoices, defaultPfCcys, pfTradeCcys, pfTypes } from '../core/model.js';
 import { calcFee, inferFee, effectiveFeePct, feeModes } from '../core/fees.js';
-import { market, fxAt, ensureFxHistory, arQuote, cgId } from '../core/quotes.js';
+import { market, fxAt, ensureFxHistory, arQuote, arBase, cgId } from '../core/quotes.js';
 import { runLedger, sortTxs, TX_KINDS, kindLabel } from '../core/ledger.js';
 import { estimateRatio, cedearRatio } from '../core/valuation.js';
 import { yearEndBasis } from '../core/report.js';
@@ -468,6 +468,7 @@ function saveTx(f, existing, inst0) {
   const pid = val(f, 'pid');
   if (!pid) throw new Error('Primero creá una cartera');
   let inst = inst0;
+  let created = null;
   if (!inst) {
     const type = val(f, 'type');
     let symbol = val(f, 'symbol').trim().toUpperCase();
@@ -490,9 +491,11 @@ function saveTx(f, existing, inst0) {
       deposit = {};
     }
     if (!symbol) throw new Error('Falta el ticker');
+    if (TYPES[type].src === 'ar') symbol = arBase(symbol); // AL30D → AL30, en la moneda elegida
     const key = instrumentKey(type, symbol, option);
     inst = s.instruments[key];
     if (!inst) {
+      created = key;
       inst = { key, type, symbol, name, basis: TYPES[type].basis };
       if (option) inst.option = option;
       if (gold) inst.gold = gold;
@@ -535,6 +538,16 @@ function saveTx(f, existing, inst0) {
   if (initial) { tx.initial = true; tx.fee = 0; }
   const cid = val(f, 'cashId');
   if (kind !== 'EXPIRE' && !initial && cid) tx.cashId = cid;
+  // no se puede vender lo que no está en la cartera (las opciones sí se lanzan en descubierto)
+  if (kind === 'SELL' && inst.type !== 'OPTION') {
+    const others = { ...s, txs: s.txs.filter((x) => x.id !== existing?.id) };
+    const held = runLedger(others, { pids: new Set([pid]) }).positions.get(`${pid}|${inst.key}`)?.qty || 0;
+    if (tx.qty > held + 1e-9) {
+      if (created) delete s.instruments[created];
+      const pf = s.portfolios.find((p) => p.id === pid);
+      throw new Error(held > 0 ? `En ${pf?.name} tenés ${qty(held)} de ${label(inst)}: no podés vender ${qty(tx.qty)}` : `${label(inst)} no está en ${pf?.name}: no se puede vender`);
+    }
+  }
   if (existing) s.txs[s.txs.findIndex((x) => x.id === existing.id)] = tx;
   else s.txs.push(tx);
   // precio inicial: el de mercado si ya está descargado; si no, el de la operación

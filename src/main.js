@@ -1,7 +1,7 @@
 // Investire — punto de entrada: estado, render, acciones y refresco de cotizaciones.
 import { load, save, takeSnapshot, savedUI, unlock, lock, hasPin } from './core/store.js';
 import { defaultUI } from './core/model.js';
-import { fetchQuotes, ensureFxHistory } from './core/quotes.js';
+import { fetchQuotes, ensureFxHistory, mergeArTwins } from './core/quotes.js';
 import { runLedger } from './core/ledger.js';
 import { valuePositions, valueCash, mergeByInstrument, sumBy } from './core/valuation.js';
 import { add, ZERO, cashFx } from './core/fx.js';
@@ -112,8 +112,9 @@ export async function refreshQuotes({ manualClick = false, force = false } = {})
   try {
     const r = await fetchQuotes(s);
     if (r.fx) s.quotes.fx = { ...s.quotes.fx, ...r.fx };
+    mergeArTwins(s);
     for (const [k, q] of Object.entries(r.prices)) {
-      if (s.instruments[k]?.pinManual) continue; // precio fijado a mano
+      if (!s.instruments[k] || s.instruments[k].pinManual) continue; // ya no existe o precio fijado a mano
       s.quotes.prices[k] = q;
     }
     s.quotes.ts = r.ts;

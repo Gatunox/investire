@@ -1,6 +1,6 @@
 // Cotizaciones remotas. Es lo ÚNICO que la app trae de internet: nunca se envía
 // ningún dato del usuario, sólo se piden listas públicas de precios.
-import { CRYPTO_IDS, TYPES } from './model.js';
+import { CRYPTO_IDS, TYPES, instrumentKey } from './model.js';
 import { pickRate, rateAt } from './fx.js';
 
 const D912 = 'https://data912.com/live/';
@@ -55,6 +55,35 @@ export function arCcy(symbol) {
   const sib = [base, base + 'O', twin].some((s) => market.arRaw[s]?.list === list);
   if (!sib) return 'ARS';
   return last === 'D' ? 'MEP' : 'CCL';
+}
+
+// Especie de BYMA de un ticker en dólares: AL30D / AL30C → AL30 (es el mismo bono, otra moneda de pago)
+export function arBase(symbol) {
+  return symbol && arCcy(symbol) !== 'ARS' ? symbol.slice(0, -1) : symbol;
+}
+
+// Junta instrumentos cargados con el ticker en dólares (AL30D) con su especie (AL30):
+// las operaciones pasan a la especie y conservan su moneda. Devuelve true si cambió algo.
+export function mergeArTwins(state) {
+  if (!market.ts) return false;
+  let changed = false;
+  for (const inst of Object.values(state.instruments)) {
+    if (TYPES[inst.type]?.src !== 'ar') continue;
+    const base = arBase(inst.symbol);
+    if (base === inst.symbol) continue;
+    const key = instrumentKey(inst.type, base);
+    if (!state.instruments[key]) {
+      state.instruments[key] = { ...inst, key, symbol: base };
+      delete state.instruments[key].quoteCcy;
+      const q = arQuote(base);
+      if (q) state.quotes.prices[key] = { ...q, ts: market.ts, src: 'Data912' };
+    }
+    for (const t of state.txs) if (t.key === inst.key) t.key = key;
+    delete state.instruments[inst.key];
+    delete state.quotes.prices[inst.key];
+    changed = true;
+  }
+  return changed;
 }
 
 // Para un ticker argentino: precio y moneda

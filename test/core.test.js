@@ -6,6 +6,7 @@ import { runLedger, avgPrice } from '../src/core/ledger.js';
 import { valuePositions, valueCash, mergeByInstrument, estimateRatio } from '../src/core/valuation.js';
 import { calcFee, inferFee, feeModes } from '../src/core/fees.js';
 import { buildReport } from '../src/core/report.js';
+import { market, arBase, mergeArTwins } from '../src/core/quotes.js';
 import { expandFlows, depositMaturities, expiredOptions, exerciseTrade } from '../src/core/flows.js';
 
 const close = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
@@ -352,4 +353,30 @@ test('monedas de una cartera: elegidas, deducidas de las cuentas y lo que habili
   assert.ok(!pfTypes(s, ar).includes('CRYPTO'));
   assert.deepEqual(pfTypes(s, ext), ['STOCK_US', 'GOLD', 'OPTION', 'OTHER']);
   assert.deepEqual(pfTradeCcys(s, ext), ['CCL']);
+});
+
+test('AL30D y AL30C son la misma especie que AL30; YPFD no se recorta', () => {
+  market.arRaw = {
+    AL30: { list: 'arg_bonds', c: 84000 }, AL30D: { list: 'arg_bonds', c: 50.8 }, AL30C: { list: 'arg_bonds', c: 48 },
+    YPFD: { list: 'arg_stocks', c: 5685 }, YPFDD: { list: 'arg_stocks', c: 3.4 },
+  };
+  market.ts = '2026-12-13T00:00:00Z';
+  assert.equal(arBase('AL30D'), 'AL30');
+  assert.equal(arBase('AL30C'), 'AL30');
+  assert.equal(arBase('YPFD'), 'YPFD');
+  assert.equal(arBase('YPFDD'), 'YPFD');
+  const s = emptyState();
+  s.portfolios.push({ id: 'p1', name: 'PPI', usd: 'MEP' });
+  s.instruments['BOND:AL30D'] = { key: 'BOND:AL30D', type: 'BOND', symbol: 'AL30D', basis: 100 };
+  s.instruments['BOND:AL30'] = { key: 'BOND:AL30', type: 'BOND', symbol: 'AL30', basis: 100 };
+  s.quotes.prices['BOND:AL30D'] = { price: 50.8, ccy: 'MEP' };
+  const fx = { mep: 1665, ccl: 1761 };
+  s.txs.push({ id: 'a', pid: 'p1', kind: 'BUY', key: 'BOND:AL30D', date: '2026-12-13', qty: 1936, price: 51.38, ccy: 'MEP', fee: 0, fx });
+  s.txs.push({ id: 'b', pid: 'p1', kind: 'SELL', key: 'BOND:AL30', date: '2026-12-13', qty: 1936, price: 83965, ccy: 'ARS', fee: 0, fx });
+  assert.equal(mergeArTwins(s), true);
+  assert.ok(!s.instruments['BOND:AL30D'] && !s.quotes.prices['BOND:AL30D']);
+  assert.ok(s.txs.every((t) => t.key === 'BOND:AL30'));
+  assert.equal(s.txs[0].ccy, 'MEP');
+  assert.equal(runLedger(s).positions.get('p1|BOND:AL30').qty, 0);
+  market.arRaw = {}; market.ts = null;
 });

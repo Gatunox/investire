@@ -1,5 +1,5 @@
 // Vistas: cada pestaña es una función que devuelve HTML a partir del estado.
-import { pfCcys, isDeposit, depositMaturity, cryptoClass, CASH_CONCEPTS, txCashAmount, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor } from '../core/model.js';
+import { CASH_CCYS, pfCcys, isDeposit, depositMaturity, cryptoClass, CASH_CONCEPTS, txCashAmount, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor } from '../core/model.js';
 import { SOURCES, market } from '../core/quotes.js';
 import { kindLabel, sortTxs } from '../core/ledger.js';
 import { cedearRatio, estimateRatio } from '../core/valuation.js';
@@ -502,16 +502,18 @@ function tabOperaciones(app, c) {
 function tabEfectivo(app, c) {
   const s = app.state;
   const pfs = s.portfolios.filter((p) => !c.pids || c.pids.has(p.id));
-  const tot = c.totals.cash;
-  return `<div class="grid ${SHOW.length > 1 ? 'g3' : 'g1'}">${SHOW.map((k) => `<div class="card kpi"><div class="lbl">Efectivo en ${LBL(k)}</div><div class="big">${money(tot[k], k)}</div></div>`).join('')}</div>
+  // cada moneda con su propio saldo: no se convierten entre sí
+  const byCcy = CASH_CCYS.map((k) => [k, c.cash.filter((x) => x.item.ccy === k)]).filter(([, l]) => l.length)
+    .map(([k, l]) => [k, l.reduce((a, x) => a + x.balance, 0)]);
+  return `${byCcy.length ? `<div class="grid ${byCcy.length >= 3 ? 'g3' : byCcy.length === 2 ? 'g2' : 'g1'}">${byCcy.map(([k, v]) => `<div class="card kpi"><div class="lbl">Efectivo en ${CCY_LABEL[k]}</div><div class="big">${money(v, k)}</div></div>`).join('')}</div>` : ''}
   <div class="card" style="margin-top:14px">
     <div class="card-head"><h2>Saldos</h2><span class="spacer"></span><button data-act="cash-new">+ Cuenta</button><button class="primary" data-act="cash-move-new">+ Ingreso / egreso</button></div>
     <p class="small muted" style="margin-bottom:10px">Cada cuenta, caja de ahorro, billetera o caja fuerte tiene un saldo inicial; los ingresos (salario, transferencias), egresos (gastos, retiros), compras (descuentan) y ventas o cobros (suman) lo actualizan. Cada operación elige su cuenta en el campo Efectivo; las cargadas antes de esto no mueven el saldo.</p>
     ${pfs.map((p) => {
       const items = c.cash.filter((x) => x.item.pid === p.id);
       return `<h3>${esc(p.name)} <span class="muted small">${PORTFOLIO_KINDS[p.kind] || ''}</span></h3>
-      ${items.length ? `<div class="tbl-wrap"><table><thead><tr><th>Cuenta</th><th class="n">Saldo</th>${SHOW.length > 1 ? SHOW.map((k) => `<th class="n">${CCY_LABEL[k]}</th>`).join('') : ''}<th>Actualizado</th><th></th></tr></thead><tbody>
-        ${items.map((x) => `<tr class="click" data-act="cash-edit" data-id="${x.item.id}"><td><b>${esc(x.item.label || 'Saldo')}</b></td><td class="n">${money(x.balance, x.item.ccy)} <span class="badge">${CCY_LABEL[x.item.ccy]}</span></td>${SHOW.length > 1 ? SHOW.map((k) => `<td class="n">${money(x.value[k], k)}</td>`).join('') : ''}<td class="small muted">${date(x.item.date)}</td><td><button class="ghost" data-act="cash-del" data-id="${x.item.id}">✕</button></td></tr>`).join('')}
+      ${items.length ? `<div class="tbl-wrap"><table><thead><tr><th>Cuenta</th><th class="n">Saldo</th><th>Actualizado</th><th></th></tr></thead><tbody>
+        ${items.map((x) => `<tr class="click" data-act="cash-edit" data-id="${x.item.id}"><td><b>${esc(x.item.label || 'Saldo')}</b></td><td class="n">${money(x.balance, x.item.ccy)} <span class="badge">${CCY_LABEL[x.item.ccy]}</span></td><td class="small muted">${date(x.item.date)}</td><td><button class="ghost" data-act="cash-del" data-id="${x.item.id}">✕</button></td></tr>`).join('')}
       </tbody></table></div>` : '<p class="faint small">Sin saldos.</p>'}`;
     }).join('')}
   </div>
