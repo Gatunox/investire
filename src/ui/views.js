@@ -1,5 +1,5 @@
 // Vistas: cada pestaña es una función que devuelve HTML a partir del estado.
-import { CASH_CCYS, pfCcys, isDeposit, depositMaturity, cryptoClass, CASH_CONCEPTS, txCashAmount, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor } from '../core/model.js';
+import { CASH_CCYS, pfCcys, isDeposit, depositMaturity, cryptoClass, CASH_CONCEPTS, txCashAmount, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor, incomeAmount } from '../core/model.js';
 import { SOURCES, market } from '../core/quotes.js';
 import { kindLabel, sortTxs } from '../core/ledger.js';
 import { cedearRatio, estimateRatio } from '../core/valuation.js';
@@ -481,7 +481,7 @@ function tabOperaciones(app, c) {
         if (!inst) return '';
         const uf = unitFactor(inst);
         const kind = t.kind === 'INCOME' ? FLOW_TYPES[t.sub] || 'Cobro' : kindLabel(t);
-        const total = t.kind === 'INCOME' ? Number(t.amount) : t.qty * t.price * uf + (t.kind === 'BUY' ? 1 : -1) * (Number(t.fee) || 0);
+        const total = t.kind === 'INCOME' ? incomeAmount(t) : t.qty * t.price * uf + (t.kind === 'BUY' ? 1 : -1) * (Number(t.fee) || 0);
         return `<tr>
           <td>${date(t.date)}</td><td>${esc(pfName(t.pid))}</td>
           <td><span class="badge ${t.kind === 'BUY' ? 'pos' : t.kind === 'SELL' ? 'neg' : ''}">${esc(kind)}</span></td>
@@ -647,7 +647,7 @@ function tabReporte(app, c) {
 
     <h3>Cobros (${r.income.length})</h3>
     ${r.income.length ? `<div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Cartera</th><th>Activo</th><th>Tipo</th><th class="n">Importe</th>${ccyHead}</tr></thead><tbody>
-      ${r.income.map((e) => `<tr><td>${date(e.tx.date)}</td><td>${esc(pfName(e.tx.pid))}</td><td><b>${esc(label(e.inst))}</b></td><td>${FLOW_TYPES[e.tx.sub] || 'Cobro'}</td><td class="n">${money(e.tx.amount, e.tx.ccy)}</td>${CCYS.map((k) => `<td class="n">${money(e.cash[k], k)}</td>`).join('')}</tr>`).join('')}
+      ${r.income.map((e) => `<tr><td>${date(e.tx.date)}</td><td>${esc(pfName(e.tx.pid))}</td><td><b>${esc(label(e.inst))}</b></td><td>${FLOW_TYPES[e.tx.sub] || 'Cobro'}</td><td class="n">${money(incomeAmount(e.tx), e.tx.ccy)}</td>${CCYS.map((k) => `<td class="n">${money(e.cash[k], k)}</td>`).join('')}</tr>`).join('')}
     </tbody></table></div>` : '<p class="faint small">Sin cobros.</p>'}
 
     <h3>Tenencia al 31/12/${year}</h3>

@@ -36,8 +36,13 @@ export const FLOW_TYPES = {
   COUPON:   'Cupón / renta',
   AMORT:    'Amortización',
   MATURITY: 'Vencimiento (rescate total)',
+  INTEREST: 'Intereses',
+  FEE:      'Gastos / comisión',
   OTHER:    'Otro cobro',
 };
+
+// Importe de un cobro con signo: los gastos del cobro (que el broker descuenta aparte) restan
+export const incomeAmount = (tx) => (tx.sub === 'FEE' ? -1 : 1) * (Number(tx.amount) || 0);
 
 // Movimientos de efectivo: el saldo de una cuenta es su saldo inicial más ingresos menos egresos.
 export const CASH_MOVE_KINDS = { IN: 'Ingreso', OUT: 'Egreso' };
@@ -54,9 +59,9 @@ export function cashBalance(state, item) {
   return (Number(item.amount) || 0) + moves + trades;
 }
 
-// Efectivo que mueve una operación, en su moneda: compra = −(bruto + comisión), venta = bruto − comisión, cobro = importe
+// Efectivo que mueve una operación, en su moneda: compra = −(bruto + comisión), venta = bruto − comisión, cobro = importe (gastos restan)
 export function txCashAmount(state, tx) {
-  if (tx.kind === 'INCOME') return Number(tx.amount) || 0;
+  if (tx.kind === 'INCOME') return incomeAmount(tx);
   if ((tx.kind !== 'BUY' && tx.kind !== 'SELL') || tx.initial) return 0;
   const inst = state.instruments[tx.key];
   if (!inst) return 0;

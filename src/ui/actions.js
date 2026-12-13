@@ -1,7 +1,7 @@
 // Acciones de la UI (data-act para clicks, data-change para cambios).
 import { app, toast, refreshQuotes, schedule, clearThemeOverride, lockNow } from '../main.js';
 import { wipe } from '../core/store.js';
-import { isDeposit, depositMaturity, depositFactor, emptyState, uid, cashAccountFor, today, instrumentKey, defaultUI, TYPES, CCY_LABEL, CCYS, FLOW_TYPES } from '../core/model.js';
+import { isDeposit, depositMaturity, depositFactor, emptyState, uid, cashAccountFor, today, instrumentKey, defaultUI, TYPES, CCY_LABEL, CCYS, FLOW_TYPES, incomeAmount } from '../core/model.js';
 import { exportJSON, importJSON } from '../core/store.js';
 import { buildReport } from '../core/report.js';
 import { sortTxs, kindLabel, runLedger } from '../core/ledger.js';
@@ -286,7 +286,7 @@ export const actions = {
       for (const t of sortTxs(s.txs)) {
         const i = s.instruments[t.key];
         if (!i) continue;
-        rows.push([t.date, pfName(t.pid), kindLabel(t), t.kind === 'INCOME' ? FLOW_TYPES[t.sub] || '' : '', label(i), TYPES[i.type].label, t.qty, t.price, t.amount, t.ccy, t.fee, t.fx?.mep, t.fx?.ccl, t.note]);
+        rows.push([t.date, pfName(t.pid), kindLabel(t), t.kind === 'INCOME' ? FLOW_TYPES[t.sub] || '' : '', label(i), TYPES[i.type].label, t.qty, t.price, t.kind === 'INCOME' ? incomeAmount(t) : t.amount, t.ccy, t.fee, t.fx?.mep, t.fx?.ccl, t.note]);
       }
       download(`investire-operaciones-${today()}.csv`, csv(rows), 'text/csv');
       return;
@@ -308,7 +308,7 @@ export const actions = {
     ev('Compras', r.buys, false);
     ev('Ventas', r.sells, true);
     rows.push([], ['Cobros'], ['Fecha', 'Cartera', 'Activo', 'Concepto', 'Importe', 'Moneda', ...C.map((k) => CCY_LABEL[k])]);
-    for (const e of r.income) rows.push([e.tx.date, pfName(e.tx.pid), label(e.inst), FLOW_TYPES[e.tx.sub], e.tx.amount, e.tx.ccy, ...C.map((k) => e.cash[k])]);
+    for (const e of r.income) rows.push([e.tx.date, pfName(e.tx.pid), label(e.inst), FLOW_TYPES[e.tx.sub], incomeAmount(e.tx), e.tx.ccy, ...C.map((k) => e.cash[k])]);
     rows.push([], [`Tenencia al 31/12/${year}`], ['Activo', 'Tipo', 'Cartera', 'Cantidad', 'Precio', 'Moneda precio', ...C.map((k) => 'Valor ' + CCY_LABEL[k]), ...C.map((k) => 'Costo ' + CCY_LABEL[k]), ...C.map((k) => 'No realizado ' + CCY_LABEL[k])]);
     for (const h of r.holdings) rows.push([label(h.inst), TYPES[h.inst.type].label, h.pf?.name, h.pos.qty, h.quote?.price, h.quote?.ccy, ...C.map((k) => h.value?.[k]), ...C.map((k) => h.pos.basis[k]), ...C.map((k) => h.pnl?.[k])]);
     rows.push([], ['Altas', ...r.altas.map((k) => label(s.instruments[k]))], ['Bajas', ...r.bajas.map((k) => label(s.instruments[k]))]);

@@ -380,3 +380,17 @@ test('AL30D y AL30C son la misma especie que AL30; YPFD no se recorta', () => {
   assert.equal(runLedger(s).positions.get('p1|BOND:AL30').qty, 0);
   market.arRaw = {}; market.ts = null;
 });
+
+test('gastos del cobro: se cargan aparte, en su moneda, y restan del cobro y del efectivo', () => {
+  const { s, add } = setup();
+  const v = add('CEDEAR', 'V');
+  const usd = { id: 'c-ccl', pid: 'p1', ccy: 'CCL', amount: 0 }, ars = { id: 'c-ars', pid: 'p1', ccy: 'ARS', amount: 1000 };
+  s.cash.push(usd, ars);
+  const fx = { mep: 1600, ccl: 1700 };
+  s.txs.push(tx({ pid: 'p1', date: '2026-01-01', kind: 'BUY', key: v, qty: 100, price: 1000, ccy: 'ARS', fx, initial: true }));
+  s.txs.push(tx({ pid: 'p1', date: '2026-12-01', kind: 'INCOME', sub: 'INTEREST', key: v, amount: 42.5, ccy: 'CCL', fx, cashId: usd.id }));
+  s.txs.push(tx({ pid: 'p1', date: '2026-12-01', kind: 'INCOME', sub: 'FEE', key: v, amount: 246.18, ccy: 'ARS', fx, cashId: ars.id }));
+  close(cashBalance(s, usd), 42.5);
+  close(cashBalance(s, ars), 1000 - 246.18);
+  close(runLedger(s, {}).positions.get('p1|' + v).income.ARS, 42.5 * 1700 - 246.18);
+});

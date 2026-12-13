@@ -9,7 +9,7 @@
 //   realized = -(costo retirado + flujo de cierre)
 //   unrealized = valor de mercado (con signo) - basis
 import { conv, add, sub, scale, neg, ZERO } from './fx.js';
-import { unitFactor } from './model.js';
+import { unitFactor, incomeAmount } from './model.js';
 
 export const TX_KINDS = {
   BUY: 'Compra',
@@ -53,7 +53,7 @@ export function runLedger(state, opts = {}) {
     const approxFx = fx !== tx.fx;
 
     if (tx.kind === 'INCOME') {
-      const cash = conv(tx.amount, tx.ccy, fx);
+      const cash = conv(incomeAmount(tx), tx.ccy, fx);
       if (tx.sub === 'AMORT') pos.basis = sub(pos.basis, cash); // devolución de capital
       else pos.income = add(pos.income, cash);
       events.push({ tx, inst, kind: 'INCOME', cash, approxFx });

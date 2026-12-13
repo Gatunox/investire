@@ -188,8 +188,8 @@ export function txForm(existing, preset = {}) {
     <label class="f" data-show="!INCOME">Cantidad<input class="n" name="qty" value="${fmtIn(t.qty ?? preset.qty, 8)}" inputmode="decimal" required><span class="hint" id="qtyhint"></span></label>
     <label class="f" data-show="!INCOME,!EXPIRE,!PF,!CAUCION">Precio<input class="n" name="price" value="${fmtIn(t.price ?? preset.price, 6)}" inputmode="decimal"><span class="hint" id="pricehint"></span></label>
     <label class="f" data-show="!INCOME,!EXPIRE,!PF,!CAUCION">o monto total<input class="n" name="gross" inputmode="decimal" placeholder="opcional"><span class="hint">cantidad × precio, sin comisión</span></label>
-    <label class="f" data-show="INCOME">Concepto<select name="sub">${['DIV', 'COUPON', 'AMORT', 'OTHER'].map((k) => opt(k, FLOW_TYPES[k], t.sub || 'DIV')).join('')}</select></label>
-    <label class="f" data-show="INCOME">Importe cobrado<input class="n" name="amount" value="${fmtIn(t.amount)}" inputmode="decimal"></label>
+    <label class="f" data-show="INCOME">Concepto<select name="sub">${['DIV', 'INTEREST', 'COUPON', 'AMORT', 'FEE', 'OTHER'].map((k) => opt(k, FLOW_TYPES[k], t.sub || 'DIV')).join('')}</select></label>
+    <label class="f" data-show="INCOME"><span id="amtlbl">Importe cobrado</span><input class="n" name="amount" value="${fmtIn(t.amount)}" inputmode="decimal"></label>
     <label class="f">Moneda<select name="ccy">${ccyOptions(t.ccy || preset.ccy || '')}</select></label>
     <label class="f s2" data-show="!EXPIRE,!INIT">Efectivo<select name="cashId"></select><span class="hint" id="cashhint">compras descuentan; ventas y cobros suman</span></label>
 
@@ -355,7 +355,12 @@ function bindTxForm(f, existing, inst0, preset = {}) {
     const kind = val(f, 'kind');
     const ccy = val(f, 'ccy');
     const out = $(f, '#txcalc');
-    if (kind === 'INCOME') { out.innerHTML = `<span>Cobro: <b>${money(nval(f, 'amount'), ccy)}</b></span>`; return; }
+    if (kind === 'INCOME') {
+      const fee = val(f, 'sub') === 'FEE';
+      $(f, '#amtlbl').textContent = fee ? 'Importe descontado' : 'Importe cobrado';
+      out.innerHTML = fee ? `<span>Gastos del cobro: <b>−${money(nval(f, 'amount'), ccy)}</b> (restan de lo cobrado y del efectivo)</span>` : `<span>Cobro: <b>${money(nval(f, 'amount'), ccy)}</b></span>`;
+      return;
+    }
     const q = nval(f, 'qty');
     if (isDeposit(inst)) {
       const d = { tna: nval(f, 'd_tna'), days: nval(f, 'd_days'), start: val(f, 'date') || today() };
@@ -587,7 +592,7 @@ export function instForm(key) {
   </div>
   <h3>Operaciones (${txs.length})</h3>
   ${txs.length ? `<div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Cartera</th><th>Tipo</th><th class="n">Cant.</th><th class="n">Precio / importe</th><th></th></tr></thead><tbody>
-    ${txs.map((t) => `<tr><td>${date(t.date)}</td><td>${esc(s.portfolios.find((p) => p.id === t.pid)?.name || '')}</td><td>${t.kind === 'INCOME' ? FLOW_TYPES[t.sub] : kindLabel(t)}</td><td class="n">${t.kind === 'INCOME' ? '' : qty(t.qty)}</td><td class="n">${money(t.kind === 'INCOME' ? t.amount : t.price, t.ccy)}</td><td style="width:1%"><button type="button" class="ghost" data-edit="${t.id}" title="Editar operación">✎</button></td></tr>`).join('')}
+    ${txs.map((t) => `<tr><td>${date(t.date)}</td><td>${esc(s.portfolios.find((p) => p.id === t.pid)?.name || '')}</td><td>${t.kind === 'INCOME' ? FLOW_TYPES[t.sub] : kindLabel(t)}</td><td class="n">${t.kind === 'INCOME' ? '' : qty(t.qty)}</td><td class="n">${money(t.kind === 'INCOME' ? incomeAmount(t) : t.price, t.ccy)}</td><td style="width:1%"><button type="button" class="ghost" data-edit="${t.id}" title="Editar operación">✎</button></td></tr>`).join('')}
   </tbody></table></div>` : ''}`;
   const form = openModal({
     title: esc(label(inst)),
@@ -795,7 +800,7 @@ export function flowForm(existing, key0) {
   const insts = Object.values(s.instruments).filter((i) => i.type !== 'OPTION');
   const body = `<div class="form" id="flf">
     <label class="f s2">Activo<select name="key">${insts.map((i) => opt(i.key, `${label(i)} · ${TYPES[i.type].label}`, fl.key)).join('')}</select></label>
-    <label class="f">Tipo<select name="type">${Object.entries(FLOW_TYPES).map(([k, l]) => opt(k, l, fl.type)).join('')}</select></label>
+    <label class="f">Tipo<select name="type">${Object.entries(FLOW_TYPES).filter(([k]) => k !== 'FEE').map(([k, l]) => opt(k, l, fl.type)).join('')}</select></label>
     <label class="f">Fecha<input type="date" name="date" value="${fl.date}"></label>
     <label class="f"><span id="pulbl">Monto por unidad</span><input class="n" name="perUnit" value="${fmtIn(Number(fl.perUnit), 6)}" inputmode="decimal" required><span class="hint" id="puhint"></span></label>
     <label class="f">Moneda<select name="ccy">${ccyOptions(fl.ccy)}</select></label>
