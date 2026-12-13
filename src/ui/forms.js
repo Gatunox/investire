@@ -187,6 +187,7 @@ export function txForm(existing, preset = {}) {
 
     <label class="f" data-show="!INCOME">Cantidad<input class="n" name="qty" value="${fmtIn(t.qty ?? preset.qty, 8)}" inputmode="decimal" required><span class="hint" id="qtyhint"></span></label>
     <label class="f" data-show="!INCOME,!EXPIRE,!PF,!CAUCION">Precio<input class="n" name="price" value="${fmtIn(t.price ?? preset.price, 6)}" inputmode="decimal"><span class="hint" id="pricehint"></span></label>
+    <label class="f" data-show="!INCOME,!EXPIRE,!PF,!CAUCION">o monto total<input class="n" name="gross" inputmode="decimal" placeholder="opcional"><span class="hint">cantidad × precio, sin comisión</span></label>
     <label class="f" data-show="INCOME">Concepto<select name="sub">${['DIV', 'COUPON', 'AMORT', 'OTHER'].map((k) => opt(k, FLOW_TYPES[k], t.sub || 'DIV')).join('')}</select></label>
     <label class="f" data-show="INCOME">Importe cobrado<input class="n" name="amount" value="${fmtIn(t.amount)}" inputmode="decimal"></label>
     <label class="f">Moneda<select name="ccy">${ccyOptions(t.ccy || preset.ccy || '')}</select></label>
@@ -223,6 +224,7 @@ function bindTxForm(f, existing, inst0, preset = {}) {
   let feeMode = existing ? existing.feeMode || 'manual' : null; // null = la que corresponda a la cartera
   let ccyTouched = !!existing || !!preset.ccy;
   let fxTouched = !!existing;
+  let grossTouched = false; // el precio se calcula desde el monto total
   let cashSel = existing ? existing.cashId || '' : null; // null = automático (la cuenta de la moneda)
 
   // Cuentas de efectivo de la cartera en la moneda de la operación
@@ -364,6 +366,7 @@ function bindTxForm(f, existing, inst0, preset = {}) {
     }
     const p = kind === 'EXPIRE' ? 0 : nval(f, 'price');
     const gross = (q || 0) * (p || 0) * unitFactor(inst);
+    if (!grossTouched) $(f, '[name="gross"]').value = fmtIn(gross);
     if (kind === 'INIT') {
       out.innerHTML = `<span>Costo de la tenencia: <b>${money(gross, ccy)}</b></span><span class="muted">no mueve el efectivo</span>`;
       return;
@@ -413,6 +416,13 @@ function bindTxForm(f, existing, inst0, preset = {}) {
     if (n === 'fx_mep' || n === 'fx_ccl') fxTouched = true;
     if (n === 'symbol') { defaultCcy(); hints(); }
     if (n === 'g_weight') hints();
+    // monto total: calcula el precio (y lo sigue haciendo si cambia la cantidad)
+    if (n === 'price') grossTouched = false;
+    if (n === 'gross') grossTouched = !!val(f, 'gross').trim();
+    if (grossTouched && (n === 'gross' || n === 'qty')) {
+      const q = nval(f, 'qty'), g = nval(f, 'gross');
+      if (q > 0 && g > 0) $(f, '[name="price"]').value = fmtIn(g / (q * unitFactor(tmpInst())), 8);
+    }
     calc();
   });
   f.addEventListener('change', (e) => {
