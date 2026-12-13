@@ -322,7 +322,9 @@ function bindTxForm(f, existing, inst0, preset = {}) {
     if (q) c = q.ccy;
     const tc = pfTradeCcys(s, pf);
     if (!tc.includes(c)) c = (c === 'ARS' ? tc[0] : tc.find((k) => k !== 'ARS')) || tc[0];
+    if (val(f, 'ccy') === c) return;
     $(f, '[name="ccy"]').value = c;
+    cashOptions(); // la cuenta de efectivo sigue a la moneda
   }
 
   function hints() {
