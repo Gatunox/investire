@@ -145,7 +145,8 @@ export function txForm(existing, preset = {}) {
   const o = inst0?.option || {};
   const g = inst0?.gold || {};
   const dep = inst0?.deposit || preset.deposit || {};
-  const lock = !!inst0;
+  const lock = !!inst0; // tipo, ticker y contrato identifican al activo: no se cambian al editar
+  const others = inst0 ? s.txs.filter((x) => x.key === inst0.key && x.id !== existing?.id).length : 0;
 
   const body = `<div class="form" id="txf">
     <label class="f s2">Cartera<select name="pid">${pfOptions(pid0)}</select></label>
@@ -166,11 +167,11 @@ export function txForm(existing, preset = {}) {
       <p class="small muted s3" style="align-self:end">Vender para abrir = operación <b>Venta</b> sin tener la opción (queda en negativo). Para cerrar, una Compra. El precio es la prima por acción.</p>
     </fieldset>
 
-    <fieldset data-show="GOLD"><legend>Pieza de oro</legend>
-      <label class="f s2">Descripción<input name="g_desc" value="${esc(inst0?.name || '')}" ${lock ? 'disabled' : ''} placeholder="Krugerrand 1 oz, lingote 100 g…"></label>
-      <label class="f">Peso por pieza<input class="n" name="g_weight" value="${fmtIn(Number(g.weight), 4)}" ${lock ? 'disabled' : ''} inputmode="decimal"></label>
-      <label class="f">Unidad<select name="g_unit" ${lock ? 'disabled' : ''}>${opt('g', 'gramos', g.unit || 'g')}${opt('oz', 'onzas troy', g.unit)}</select></label>
-      <label class="f s2">Ley (pureza)<select name="g_fine" ${lock ? 'disabled' : ''}>
+    <fieldset data-show="GOLD"><legend>Pieza de oro${others ? ` <span class="faint small">· el cambio vale también para sus otras ${others} operación${others > 1 ? 'es' : ''}</span>` : ''}</legend>
+      <label class="f s2">Descripción<input name="g_desc" value="${esc(inst0?.name || '')}" placeholder="Krugerrand 1 oz, lingote 100 g…"></label>
+      <label class="f">Peso por pieza<input class="n" name="g_weight" value="${fmtIn(Number(g.weight), 4)}" inputmode="decimal"></label>
+      <label class="f">Unidad<select name="g_unit">${opt('g', 'gramos', g.unit || 'g')}${opt('oz', 'onzas troy', g.unit)}</select></label>
+      <label class="f s2">Ley (pureza)<select name="g_fine">
         ${[[0.9999, '24k · 999,9 (lingotes)'], [0.999, '24k · 999'], [0.9167, '22k · 916,7 (Krugerrand, Eagle)'], [0.9, '21,6k · 900 (Centenario, monedas antiguas)'], [0.75, '18k · 750']].map(([v, l]) => opt(v, l, g.fineness ?? 0.999)).join('')}
       </select></label>
       <p class="small muted s2" style="align-self:end" id="goldhint"></p>
@@ -518,6 +519,16 @@ function saveTx(f, existing, inst0) {
   }
   if (inst.type === 'CRYPTO' && val(f, 'cg').trim()) inst.cgId = val(f, 'cg').trim().toLowerCase();
   if (!inst0 && val(f, 'name').trim() && inst.type !== 'GOLD') inst.name = val(f, 'name').trim();
+  // al editar se pueden corregir los datos descriptivos del activo (valen para todas sus operaciones)
+  if (inst0 && inst.type === 'GOLD') {
+    const name = val(f, 'g_desc').trim();
+    const gold = { weight: nval(f, 'g_weight'), unit: val(f, 'g_unit'), fineness: Number(val(f, 'g_fine')) };
+    if (!name || !(gold.weight > 0)) throw new Error('Completá descripción y peso de la pieza');
+    inst.name = name;
+    inst.gold = gold;
+  } else if (inst0 && !isDeposit(inst) && inst.type !== 'OPTION') {
+    inst.name = val(f, 'name').trim() || undefined;
+  }
 
   const mep = nval(f, 'fx_mep'), ccl = nval(f, 'fx_ccl');
   const tx = {

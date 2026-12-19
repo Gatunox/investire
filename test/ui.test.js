@@ -187,3 +187,20 @@ test('los nombres se escapan al dibujarse', async () => {
   assert.equal($$('main img, header img').length, 0);
   assert.match($('header').textContent, /<img src=x/);
 });
+
+test('editar una operación de oro deja corregir descripción, peso y ley de la pieza', async () => {
+  const s = app.state;
+  const gold = Object.values(s.instruments).find((i) => i.type === 'GOLD');
+  const t = s.txs.find((x) => x.key === gold.key);
+  const { txForm } = await import('../src/ui/forms.js');
+  txForm(t);
+  await tick();
+  for (const n of ['g_desc', 'g_weight', 'g_unit', 'g_fine']) assert.equal($(`#modal [name="${n}"]`).disabled, false, n);
+  assert.equal($('#modal [name="type"]').disabled, true); // el tipo identifica al activo
+  fill('g_desc', 'Lingote corregido');
+  fill('g_weight', '20');
+  await submit();
+  assert.equal($('#modal').open, false, toastText());
+  assert.equal(s.instruments[gold.key].name, 'Lingote corregido');
+  assert.equal(s.instruments[gold.key].gold.weight, 20);
+});
