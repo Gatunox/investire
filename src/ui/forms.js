@@ -576,8 +576,14 @@ function saveTx(f, existing, inst0) {
     const tccy = inst.type === 'GOLD' ? null : tx.ccy;
     if (tccy) s.quotes.prices[inst.key] = { price: tx.price, ccy: tccy, ts: new Date().toISOString(), src: 'manual' };
   }
-  // sin precio de mercado todavía (p. ej. primer activo de BYMA): traerlo ahora; reemplaza al de la operación
-  if (!live && (src === 'ar' || src === 'us') && !inst.pinManual) setTimeout(() => refreshQuotes({ force: true }));
+  // oro: el precio es el de la onza, el mismo para todas las piezas; si ya está descargado, se usa ya
+  if (inst.type === 'GOLD' && !s.quotes.prices[inst.key]) {
+    const oz = Object.values(s.quotes.prices).find((q) => q.src === 'Gold-API');
+    if (oz) s.quotes.prices[inst.key] = { ...oz };
+  }
+  // sin precio de mercado todavía (p. ej. primer activo de BYMA, o primera pieza de oro): traerlo ahora; reemplaza al de la operación
+  const missing = src === 'ar' || src === 'us' ? !live : (src === 'gold' || src === 'crypto') && !s.quotes.prices[inst.key];
+  if (missing && !inst.pinManual) setTimeout(() => refreshQuotes({ force: true }));
   toast(existing ? 'Operación actualizada' : 'Operación agregada');
 }
 

@@ -204,3 +204,26 @@ test('editar una operación de oro deja corregir descripción, peso y ley de la 
   assert.equal(s.instruments[gold.key].name, 'Lingote corregido');
   assert.equal(s.instruments[gold.key].gold.weight, 20);
 });
+
+test('una pieza de oro nueva toma enseguida el precio de la onza y muestra el precio por gramo', async () => {
+  const s = app.state;
+  const gold = Object.values(s.instruments).find((i) => i.type === 'GOLD');
+  s.quotes.prices[gold.key] = { price: 3110.34768, ccy: 'USD', ts: new Date().toISOString(), src: 'Gold-API' };
+  const caja = s.portfolios.find((p) => p.name === 'Caja fuerte') || s.portfolios[0];
+  await tab('operaciones');
+  await click('[data-act="tx-new"]');
+  fill('pid', caja.id);
+  fill('kind', 'INIT');
+  fill('type', 'GOLD');
+  fill('g_desc', 'Lingote 10 g');
+  fill('g_weight', '10');
+  fill('qty', '1');
+  fill('price', '1200');
+  await submit();
+  assert.equal($('#modal').open, false, toastText());
+  const inst = Object.values(s.instruments).find((i) => i.name === 'Lingote 10 g');
+  assert.equal(s.quotes.prices[inst.key].src, 'Gold-API');
+  assert.equal(s.quotes.prices[inst.key].price, 3110.34768);
+  await tab('posiciones');
+  assert.match(main(), /US\$ 100,00\/g/); // 3110,35 / 31,10 g
+});

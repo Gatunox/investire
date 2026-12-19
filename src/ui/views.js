@@ -1,5 +1,5 @@
 // Vistas: cada pestaña es una función que devuelve HTML a partir del estado.
-import { CASH_CCYS, pfCcys, isDeposit, depositMaturity, cryptoClass, CASH_CONCEPTS, txCashAmount, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor, incomeAmount, backupDue, daysBetween, BACKUP_DAYS, BACKUP_SNOOZE } from '../core/model.js';
+import { CASH_CCYS, pfCcys, isDeposit, depositMaturity, cryptoClass, CASH_CONCEPTS, txCashAmount, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, GRAMS_PER_OZ, today, unitFactor, incomeAmount, backupDue, daysBetween, BACKUP_DAYS, BACKUP_SNOOZE } from '../core/model.js';
 import { SOURCES, market } from '../core/quotes.js';
 import { kindLabel, sortTxs } from '../core/ledger.js';
 import { cedearRatio, estimateRatio } from '../core/valuation.js';
@@ -341,8 +341,9 @@ function priceCell(inst, q, pf) {
   const ccy = resolveCcy(q.ccy, pf);
   const day = Number.isFinite(q.pct) ? `<span class="${cls(q.pct)}">${pct(q.pct)}</span>` : '';
   const per = TYPES[inst.type].basis === 100 ? ' c/100' : inst.type === 'GOLD' ? '/oz' : '';
+  const perGram = inst.type === 'GOLD' ? `<span class="faint" title="Oro spot por onza troy (31,10 g) de oro fino">${money(q.price / GRAMS_PER_OZ, ccy)}/g</span> ` : '';
   const approx = q.approx ? `<span class="badge" title="Aproximado: precio del CEDEAR × ratio ÷ CCL. Hoy los CEDEARs que cotizan en los dos mercados se apartan hasta ±${num(q.approx, 1)}%. Para el precio exacto cargá una clave de Finnhub en Configuración.">≈ ±${num(q.approx, 1)}%</span>` : '';
-  return `<td class="n" title="${esc(q.src || '')} · ${q.ts ? new Date(q.ts).toLocaleString('es-AR') : ''}">${q.approx ? '≈ ' : ''}${money(q.price, ccy)}${per}<span class="sub">${day} ${approx}${q.src === 'manual' ? `<span class="badge">manual</span><button class="ghost pe" data-act="price-edit" data-key="${esc(inst.key)}" title="Editar precio">✎</button>` : ''}</span></td>`;
+  return `<td class="n" title="${esc(q.src || '')} · ${q.ts ? new Date(q.ts).toLocaleString('es-AR') : ''}">${q.approx ? '≈ ' : ''}${money(q.price, ccy)}${per}<span class="sub">${perGram}${day} ${approx}${q.src === 'manual' ? `<span class="badge">manual</span><button class="ghost pe" data-act="price-edit" data-key="${esc(inst.key)}" title="Editar precio">✎</button>` : ''}</span></td>`;
 }
 
 function pnlCell(pnl, p) {
