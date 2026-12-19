@@ -136,12 +136,12 @@ function pfBar(app) {
   const sel = new Set(s.selection);
   const all = !s.selection.length;
   return `<div class="pfbar">
-    <button class="chip ${all ? 'on' : ''}" data-act="pf-all">Todas combinadas</button>
+    <button class="chip pf ${all ? 'on' : ''}" data-act="pf-all"><span class="pf-txt"><span class="pf-name">Todas combinadas</span><span class="pf-last">${visiblePfs(s).length} cartera${visiblePfs(s).length === 1 ? '' : 's'}</span></span></button>
     ${visiblePfs(s).map((p) => {
       const last = lastActivity(s, p.id);
       return `<button class="chip pf ${!all && sel.has(p.id) ? 'on' : ''}" data-act="pf-toggle" data-id="${p.id}" draggable="true" title="Click: sólo esta · ⌘/Ctrl+click: sumar a la selección · arrastrá para reordenar"><span class="sw" style="background:${pfColor(s, p)}"></span><span class="pf-txt"><span class="pf-name">${esc(p.name)}<span class="plaza" title="${p.country === 'EXT' ? 'Broker del exterior' : 'Argentina'}">${p.country === 'EXT' ? 'Exterior' : 'Arg'}</span></span><span class="pf-last">${last ? `Últ. actividad ${date(last)}` : 'Sin actividad'}</span></span></button>`;
     }).join('')}
-    <button class="chip" data-act="pf-new">+ Cartera</button>
+    <button class="chip add" data-act="pf-new">+ Cartera</button>
     ${extOnly(s, app.ctx()) ? `<span class="spacer"></span><label class="chk small"><input type="checkbox" data-change="ext-all-ccys" ${s.settings.ui.extAllCcys ? 'checked' : ''}> Ver también en pesos, USD MEP y USD CCL</label>` : ''}
   </div>`;
 }
