@@ -182,6 +182,25 @@ export function today() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+// Carteras ocultas (desde Configuración): la app se comporta como si no existieran
+export const visiblePfs = (state) => state.portfolios.filter((p) => !p.hidden);
+// las visibles como filtro de carteras (null = todas: no hay ocultas)
+export function visiblePids(state) {
+  const vis = visiblePfs(state);
+  return vis.length < state.portfolios.length ? new Set(vis.map((p) => p.id)) : null;
+}
+
+// Última actividad de una cartera: operación, movimiento de efectivo o saldo cargado (fecha ISO o null)
+export function lastActivity(state, pid) {
+  const accs = new Set(state.cash.filter((c) => c.pid === pid).map((c) => c.id));
+  let last = null;
+  const see = (d) => { if (d && (!last || d > last)) last = d; };
+  for (const t of state.txs) if (t.pid === pid) see(t.date);
+  for (const m of state.cashMoves || []) if (accs.has(m.cashId)) see(m.date);
+  for (const c of state.cash) if (c.pid === pid) see(c.date);
+  return last;
+}
+
 // Recordatorio de respaldo: vence BACKUP_DAYS después del último descargado ("Más tarde" lo
 // pospone BACKUP_SNOOZE). Sin fecha guardada (nunca se descargó uno) se muestra ya.
 export const BACKUP_DAYS = 30;

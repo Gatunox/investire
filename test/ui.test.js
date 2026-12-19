@@ -227,3 +227,68 @@ test('una pieza de oro nueva toma enseguida el precio de la onza y muestra el pr
   await tab('posiciones');
   assert.match(main(), /US\$ 100,00\/g/); // 3110,35 / 31,10 g
 });
+
+test('abrir el detalle de un activo desde Posiciones', async () => {
+  await tab('posiciones');
+  await click('[data-act="inst-open"]');
+  assert.ok($('#modal').open);
+  assert.match($('#modal').textContent, /Operaciones \(\d+\)/);
+  $('#modal').close();
+});
+
+test('el selector de carteras muestra la última actividad', async () => {
+  const { lastActivity } = await import('../src/core/model.js');
+  const p = app.state.portfolios.find((x) => lastActivity(app.state, x.id));
+  const chip = $(`.pfbar [data-id="${p.id}"]`);
+  const [y, m, d] = lastActivity(app.state, p.id).split('-');
+  assert.match(chip.textContent, new RegExp(`Últ\\. actividad ${d}/${m}/${y}`));
+});
+
+test('una cartera oculta no se muestra ni se suma en ningún lado hasta volver a mostrarla', async () => {
+  const s = app.state;
+  const p = s.portfolios.find((x) => x.name === 'Broker exterior (ejemplo)');
+  const rowsBefore = app.ctx().rows.length; // sin red no hay TC: se comparan filas, no totales
+  assert.ok(app.ctx().rows.some((r) => r.pos.pid === p.id));
+  s.selection = [p.id];
+  app.view.settings = true; app.render();
+  const box = $(`[data-change="pf-visible"][data-id="${p.id}"]`);
+  box.checked = false;
+  box.dispatchEvent(new Event('change', { bubbles: true }));
+  await tick();
+  app.view.settings = false; app.render();
+  assert.equal(p.hidden, true);
+  assert.deepEqual(s.selection, []); // si estaba elegida, sale de la selección
+  assert.equal($(`.pfbar [data-id="${p.id}"]`), null);
+  const c = app.ctx();
+  assert.ok(c.rows.length < rowsBefore);
+  assert.ok(c.rows.every((r) => r.pos.pid !== p.id));
+  assert.ok(c.cash.every((x) => x.item.pid !== p.id));
+  await tab('operaciones');
+  assert.doesNotMatch(main(), /Broker exterior \(ejemplo\)/);
+  await click('[data-act="tx-new"]');
+  assert.ok(![...$('#modal [name="pid"]').options].some((o) => o.value === p.id));
+  $('#modal').close();
+  // volver a mostrarla
+  app.view.settings = true; app.render();
+  const box2 = $(`[data-change="pf-visible"][data-id="${p.id}"]`);
+  box2.checked = true;
+  box2.dispatchEvent(new Event('change', { bubbles: true }));
+  await tick();
+  app.view.settings = false; app.render();
+  assert.equal(p.hidden, undefined);
+  assert.ok($(`.pfbar [data-id="${p.id}"]`));
+  assert.equal(app.ctx().rows.length, rowsBefore);
+});
+
+test('el ojo oculta los importes pero no los activos ni los porcentajes', async () => {
+  await tab('posiciones');
+  assert.match(main(), /US\$ \d/);
+  await click('[data-act="values-toggle"]');
+  assert.equal(app.state.settings.ui.hideValues, true);
+  assert.doesNotMatch(main(), /(US\$|\$) \d/);
+  assert.match(main(), /•••••/);
+  assert.match(main(), /KO/);
+  assert.match(main(), /\d+,\d+%/);
+  await click('[data-act="values-toggle"]');
+  assert.match(main(), /US\$ \d/);
+});

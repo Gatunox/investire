@@ -1,7 +1,7 @@
 // Diálogos: alta/edición de operaciones, instrumentos, carteras, efectivo, cobros.
 import { isDeposit, depositMaturity, depositFactor, TYPES, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, FEE_PRESETS, CEDEAR_RATIOS, CRYPTO_IDS,
   instrumentKey, unitFactor, uid, today, goldFineOz, CASH_CCYS, CASH_MOVE_KINDS, CASH_CONCEPTS, cashBalance, cashAccountFor,
-  ccyFamily, PF_CCYS, pfCcys, pfCcyChoices, defaultPfCcys, pfTradeCcys, pfTypes } from '../core/model.js';
+  ccyFamily, PF_CCYS, pfCcys, pfCcyChoices, defaultPfCcys, pfTradeCcys, pfTypes, incomeAmount, visiblePids } from '../core/model.js';
 import { calcFee, inferFee, effectiveFeePct, feeModes } from '../core/fees.js';
 import { market, fxAt, ensureFxHistory, arQuote, arBase, cgId } from '../core/quotes.js';
 import { runLedger, sortTxs, TX_KINDS, kindLabel } from '../core/ledger.js';
@@ -86,7 +86,7 @@ export function confirmDialog({ title = 'Confirmar', message, ok = 'Borrar', dan
 }
 
 const opt = (v, l, sel) => `<option value="${esc(v)}" ${String(sel) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
-const pfOptions = (sel) => app.state.portfolios.map((p) => opt(p.id, p.name, sel)).join('');
+const pfOptions = (sel) => app.state.portfolios.filter((p) => !p.hidden || p.id === sel).map((p) => opt(p.id, p.name, sel)).join('');
 const ccyOptions = (sel) => ['ARS', 'MEP', 'CCL'].map((k) => opt(k, CCY_LABEL[k], sel)).join('');
 // Una cuenta agregada desde Efectivo suma su moneda a las de la cartera
 function addPfCcy(pid, ccy) {
@@ -110,7 +110,7 @@ const cashCcyOptions = (sel) => CASH_CCYS.map((k) => opt(k, CCY_LABEL[k], sel)).
 function defaultPid() {
   const sel = app.pids();
   if (sel && sel.size === 1) return [...sel][0];
-  return app.state.portfolios[0]?.id;
+  return app.state.portfolios.find((p) => !p.hidden)?.id;
 }
 
 function fxFor(d) {
@@ -865,7 +865,7 @@ function addMonths(d, n) {
 
 export function receiveForm(flowId) {
   const s = app.state;
-  const f = expandFlows(s, null).find((x) => x.flow.id === flowId);
+  const f = expandFlows(s, visiblePids(s)).find((x) => x.flow.id === flowId);
   if (!f) return;
   const isMat = f.flow.type === 'MATURITY';
   const body = `<p class="small muted" style="margin-bottom:10px">${esc(label(f.inst))} · ${FLOW_TYPES[f.flow.type]} del ${date(f.flow.date)}. Corregí el importe si lo cobrado fue distinto (retenciones, redondeos).</p>
@@ -910,7 +910,7 @@ export function yearEndForm(year) {
   const man = s.yearEnd[year] || {};
   const hist = fxAt(end, s.settings.fxSide);
   const fx = man.fx || hist || basis.fx || {};
-  const { positions } = runLedger(s, { to: end, fxFallback: cur.fx });
+  const { positions } = runLedger(s, { pids: visiblePids(s), to: end, fxFallback: cur.fx });
   const keys = [...new Set([...positions.values()].filter((p) => Math.abs(p.qty) > 1e-9).map((p) => p.key))];
   const body = `<p class="small muted" style="margin-bottom:10px">Valores para valuar la tenencia al 31/12/${year}. Se completan con la foto guardada más cercana${hist ? ' y el TC histórico' : ''}; corregí lo que haga falta.</p>
     <div class="form">

@@ -109,6 +109,13 @@ nav.tabs button.on {
 .chip:hover { color: var(--text); }
 .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
 .chip .sw { width: 8px; height: 8px; border-radius: 50%; }
+.chip.pf { padding: 7px 14px 7px 12px; font-size: 0.875rem; border-radius: 12px; gap: 9px; text-align: left; }
+.chip.pf .sw { width: 10px; height: 10px; }
+.chip .pf-txt { display: flex; flex-direction: column; gap: 2px; line-height: 1.2; }
+.chip .pf-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.chip .pf-last { font-size: 0.6875rem; color: var(--faint); }
+.gear.eye.on { color: var(--accent); }
+.s-list li.pf-hidden { opacity: 0.6; }
 .chip .plaza { font-size: 0.625rem; letter-spacing: 0.02em; color: var(--faint); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
 
 main { padding-top: 14px; }

@@ -79,6 +79,14 @@ export const actions = {
 
   // selección de carteras: click = sólo esa; ⌘/Ctrl+click = agregar/quitar
   'pf-all'() { app.state.selection = []; app.commit(); },
+  'pf-visible'(el) {
+    const p = app.state.portfolios.find((x) => x.id === el.dataset.id);
+    if (!p) return;
+    if (el.checked) delete p.hidden; else p.hidden = true;
+    app.state.selection = app.state.selection.filter((id) => id !== p.id);
+    app.commit();
+  },
+  'values-toggle'() { app.state.settings.ui.hideValues = !app.state.settings.ui.hideValues; app.commit(); },
   'pf-toggle'(el, e) {
     const id = el.dataset.id;
     const sel = app.state.selection;
@@ -294,9 +302,10 @@ export const actions = {
     const pfName = (id) => s.portfolios.find((p) => p.id === id)?.name || '';
     if (el.dataset.what === 'txs') {
       const rows = [['Fecha', 'Cartera', 'Operación', 'Concepto', 'Activo', 'Tipo', 'Cantidad', 'Precio', 'Importe', 'Moneda', 'Comisión', 'TC MEP', 'TC CCL', 'Nota']];
+      const hidden = new Set(s.portfolios.filter((p) => p.hidden).map((p) => p.id));
       for (const t of sortTxs(s.txs)) {
         const i = s.instruments[t.key];
-        if (!i) continue;
+        if (!i || hidden.has(t.pid)) continue;
         rows.push([t.date, pfName(t.pid), kindLabel(t), t.kind === 'INCOME' ? FLOW_TYPES[t.sub] || '' : '', label(i), TYPES[i.type].label, t.qty, t.price, t.kind === 'INCOME' ? incomeAmount(t) : t.amount, t.ccy, t.fee, t.fx?.mep, t.fx?.ccl, t.note]);
       }
       download(`investire-operaciones-${today()}.csv`, csv(rows), 'text/csv');

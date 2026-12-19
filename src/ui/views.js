@@ -1,5 +1,5 @@
 // Vistas: cada pestaña es una función que devuelve HTML a partir del estado.
-import { CASH_CCYS, pfCcys, isDeposit, depositMaturity, cryptoClass, CASH_CONCEPTS, txCashAmount, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, GRAMS_PER_OZ, today, unitFactor, incomeAmount, backupDue, daysBetween, BACKUP_DAYS, BACKUP_SNOOZE } from '../core/model.js';
+import { CASH_CCYS, pfCcys, isDeposit, depositMaturity, cryptoClass, CASH_CONCEPTS, txCashAmount, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, GRAMS_PER_OZ, visiblePfs, lastActivity, today, unitFactor, incomeAmount, backupDue, daysBetween, BACKUP_DAYS, BACKUP_SNOOZE } from '../core/model.js';
 import { SOURCES, market } from '../core/quotes.js';
 import { kindLabel, sortTxs } from '../core/ledger.js';
 import { cedearRatio, estimateRatio } from '../core/valuation.js';
@@ -7,7 +7,7 @@ import { resolveCcy, ZERO, add } from '../core/fx.js';
 import { expandFlows, optionExpiries, expiredOptions, depositMaturities } from '../core/flows.js';
 import { buildReport } from '../core/report.js';
 import { effectiveFeePct } from '../core/fees.js';
-import { money, signed, pct, num, qty, cls, date, ago, esc } from './fmt.js';
+import { money, signed, pct, num, qty, cls, date, ago, esc, hideValues } from './fmt.js';
 import { VERSION, app as APP } from '../main.js';
 import { hasPin } from '../core/store.js';
 import { pfCcyName } from './forms.js';
@@ -78,12 +78,13 @@ function corruptNote(app) {
 export function renderApp(app) {
   if (app.locked) return renderLock(app);
   const s = app.state;
+  hideValues(s.settings.ui.hideValues);
   const c = app.ctx();
   SHOW = extOnly(s, c) && !s.settings.ui.extAllCcys ? ['CCL'] : CCYS;
   const tabs = availableTabs(app, c);
   if (!tabs.some(([id]) => id === app.view.tab)) app.view.tab = 'resumen';
   const tab = app.view.tab;
-  const body = !s.portfolios.length ? welcome() : (VIEWS[tab] || VIEWS.resumen)(app, c);
+  const body = !s.portfolios.length ? welcome() : !visiblePfs(s).length ? allHidden() : (VIEWS[tab] || VIEWS.resumen)(app, c);
   return `
   <header class="top"><div class="wrap">
     <div class="top-row">
@@ -91,6 +92,7 @@ export function renderApp(app) {
       ${fxBar(c.fx)}
       <span class="spacer"></span>
       ${quoteStatus(app)}
+      <button class="gear eye${s.settings.ui.hideValues ? ' on' : ''}" data-act="values-toggle" title="${s.settings.ui.hideValues ? 'Mostrar los importes' : 'Ocultar los importes (los activos siguen a la vista)'}" aria-pressed="${!!s.settings.ui.hideValues}">${s.settings.ui.hideValues ? EYE_OFF : EYE}</button>
       ${hasPin() ? '<button class="gear" data-act="lock-now" title="Bloquear ahora">🔒</button>' : ''}
       <button class="gear" data-act="settings-open" title="Configuración">⚙</button>
     </div>
@@ -135,9 +137,23 @@ function pfBar(app) {
   const all = !s.selection.length;
   return `<div class="pfbar">
     <button class="chip ${all ? 'on' : ''}" data-act="pf-all">Todas combinadas</button>
-    ${s.portfolios.map((p) => `<button class="chip ${!all && sel.has(p.id) ? 'on' : ''}" data-act="pf-toggle" data-id="${p.id}" draggable="true" title="Click: sólo esta · ⌘/Ctrl+click: sumar a la selección · arrastrá para reordenar"><span class="sw" style="background:${pfColor(s, p)}"></span>${esc(p.name)}<span class="plaza" title="${p.country === 'EXT' ? 'Broker del exterior' : 'Argentina'}">${p.country === 'EXT' ? 'Exterior' : 'Arg'}</span></button>`).join('')}
+    ${visiblePfs(s).map((p) => {
+      const last = lastActivity(s, p.id);
+      return `<button class="chip pf ${!all && sel.has(p.id) ? 'on' : ''}" data-act="pf-toggle" data-id="${p.id}" draggable="true" title="Click: sólo esta · ⌘/Ctrl+click: sumar a la selección · arrastrá para reordenar"><span class="sw" style="background:${pfColor(s, p)}"></span><span class="pf-txt"><span class="pf-name">${esc(p.name)}<span class="plaza" title="${p.country === 'EXT' ? 'Broker del exterior' : 'Argentina'}">${p.country === 'EXT' ? 'Exterior' : 'Arg'}</span></span><span class="pf-last">${last ? `Últ. actividad ${date(last)}` : 'Sin actividad'}</span></span></button>`;
+    }).join('')}
     <button class="chip" data-act="pf-new">+ Cartera</button>
     ${extOnly(s, app.ctx()) ? `<span class="spacer"></span><label class="chk small"><input type="checkbox" data-change="ext-all-ccys" ${s.settings.ui.extAllCcys ? 'checked' : ''}> Ver también en pesos, USD MEP y USD CCL</label>` : ''}
+  </div>`;
+}
+
+const EYE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7c2 0 3.8.7 5.2 1.6M22 12s-3.5 7-10 7c-2 0-3.8-.7-5.2-1.6"/><path d="M3 3l18 18"/></svg>';
+
+function allHidden() {
+  return `<div class="card empty">
+    <h2>Todas las carteras están ocultas</h2>
+    <p>Mostrá alguna desde Configuración → Carteras.</p>
+    <div class="toolbar" style="justify-content:center"><button class="primary" data-act="settings-open" data-sec="carteras">Ir a Carteras</button><button data-act="pf-new">+ Cartera</button></div>
   </div>`;
 }
 
@@ -239,7 +255,7 @@ function tabResumen(app, c) {
   const byPf = {};
   for (const r of c.rows) if (r.value) byPf[r.pos.pid] = (byPf[r.pos.pid] || 0) + r.value[K];
   for (const x of c.cash) byPf[x.item.pid] = (byPf[x.item.pid] || 0) + (x.value[K] || 0);
-  const pfItems = s.portfolios.map((p) => ({ label: p.name, v: byPf[p.id] || 0, color: pfColor(s, p) }));
+  const pfItems = visiblePfs(s).filter((p) => !c.pids || c.pids.has(p.id)).map((p) => ({ label: p.name, v: byPf[p.id] || 0, color: pfColor(s, p) }));
 
   const flows = expandFlows(s, c.pids).filter((f) => (!c.pids || f.parts.length) && f.flow.status !== 'received' && f.flow.date >= today()).slice(0, 6);
   const exp = optionExpiries(s, c.positions).slice(0, 4);
@@ -635,7 +651,7 @@ function tabReporte(app, c) {
       <button data-act="export-csv" data-what="report" data-year="${year}">Exportar CSV</button>
       <button data-act="print">Imprimir / PDF</button>
     </div>
-    <h2>Ejercicio ${year} · ${c.pids ? [...c.pids].map(pfName).map(esc).join(', ') : 'todas las carteras'}</h2>
+    <h2>Ejercicio ${year} · ${c.pids && c.pids.size < visiblePfs(s).length ? [...c.pids].map(pfName).map(esc).join(', ') : 'todas las carteras'}</h2>
     <p class="small muted">Tenencia valuada al 31/12/${year} con ${srcTxt}. TC: MEP $ ${num(r.basis.fx?.mep, 2)} · CCL $ ${num(r.basis.fx?.ccl, 2)}. Costo promedio ponderado; cada operación convertida con el TC de su fecha.</p>
     ${r.basis.source === 'current' ? `<div class="note w" style="margin-top:8px">Para un reporte exacto cargá los precios y el tipo de cambio al 31/12 con el botón <b>Precios y TC al 31/12</b>. La app guarda una foto diaria de precios: si la abrís el 31/12, ya queda registrada.</div>` : ''}
     ${r.missing.length ? `<div class="note w" style="margin-top:8px">Sin precio al cierre: ${r.missing.map((x) => esc(label(x.inst))).join(', ')}.</div>` : ''}
@@ -762,10 +778,11 @@ function renderSettings(app, c) {
         <div class="s-body">
         ${s.portfolios.length ? `<ul class="s-list">${s.portfolios.map((p, i) => {
           const eff = effectiveFeePct(s.txs.filter((t) => t.pid === p.id), s.instruments, unitFactor);
-          return `<li><span class="sw" style="width:9px;height:9px;border-radius:50%;background:${pfColor(s, p)}"></span>
-            <span class="grow"><b>${esc(p.name)}</b><span class="faint small"> · ${p.country === 'EXT' ? 'Exterior' : 'Argentina'} · ${pfCcys(s, p).map((k) => pfCcyName(p, k)).join(', ')}${eff ? ` · comisión efectiva ${num(eff.pct, 3)}%` : ''}</span></span>
+          return `<li${p.hidden ? ' class="pf-hidden"' : ''}><span class="sw" style="width:9px;height:9px;border-radius:50%;background:${pfColor(s, p)}"></span>
+            <span class="grow"><b>${esc(p.name)}</b>${p.hidden ? ' <span class="badge">oculta</span>' : ''}<span class="faint small"> · ${p.country === 'EXT' ? 'Exterior' : 'Argentina'} · ${pfCcys(s, p).map((k) => pfCcyName(p, k)).join(', ')}${eff ? ` · comisión efectiva ${num(eff.pct, 3)}%` : ''}</span></span>
             <button class="ghost" data-act="pf-move" data-id="${p.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''} title="Subir">↑</button>
             <button class="ghost" data-act="pf-move" data-id="${p.id}" data-dir="1" ${i === s.portfolios.length - 1 ? 'disabled' : ''} title="Bajar">↓</button>
+            <label class="chk small" title="Una cartera oculta no se muestra ni se suma en ningún lado hasta que la vuelvas a mostrar"><input type="checkbox" data-change="pf-visible" data-id="${p.id}" ${p.hidden ? '' : 'checked'}> Visible</label>
             <button class="ghost" data-act="pf-edit" data-id="${p.id}" title="Editar cartera y comisiones">✎</button></li>`;
         }).join('')}</ul>` : '<p class="faint small">No hay carteras.</p>'}
         ${srow('', '<button data-act="pf-new">+ Nueva cartera</button>')}

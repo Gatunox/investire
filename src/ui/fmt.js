@@ -18,14 +18,21 @@ export function qty(x) {
 
 export const SYM = { ARS: '$', MEP: 'US$', CCL: 'US$', USDB: 'US$', EUR: '€' };
 
+// Ojo de la barra superior: oculta los importes (no los activos ni los porcentajes)
+let hidden = false;
+export const hideValues = (on) => { hidden = !!on; };
+export const valuesHidden = () => hidden;
+
 export function money(x, ccy, dec) {
   if (x == null || !Number.isFinite(x)) return '—';
+  if (hidden) return `${SYM[ccy] || ''} •••••`;
   const d = dec ?? (ccy === 'ARS' && Math.abs(x) >= 1000 ? 0 : 2);
   return `${SYM[ccy] || ''} ${num(x, d)}`;
 }
 
 export function signed(x, ccy, dec) {
   if (x == null || !Number.isFinite(x)) return '—';
+  if (hidden) return money(x, ccy, dec);
   return (x > 0 ? '+' : x < 0 ? '−' : '') + money(Math.abs(x), ccy, dec);
 }
 

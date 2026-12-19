@@ -1,6 +1,6 @@
 // Investire — punto de entrada: estado, render, acciones y refresco de cotizaciones.
 import { load, reload, save, takeSnapshot, savedUI, unlock, lock, hasPin, KEY } from './core/store.js';
-import { defaultUI } from './core/model.js';
+import { defaultUI, visiblePfs } from './core/model.js';
 import { fetchQuotes, ensureFxHistory, mergeArTwins } from './core/quotes.js';
 import { runLedger } from './core/ledger.js';
 import { valuePositions, valueCash, mergeByInstrument, sumBy } from './core/valuation.js';
@@ -46,9 +46,12 @@ export const app = {
     if (db) db.scrollTop = drawerScroll;
   },
 
+  // carteras a mostrar: las elegidas, o todas las visibles (null = todas, sin ocultas)
   pids() {
-    const sel = this.state.selection.filter((id) => this.state.portfolios.some((p) => p.id === id));
-    return sel.length ? new Set(sel) : null;
+    const vis = visiblePfs(this.state).map((p) => p.id);
+    const sel = this.state.selection.filter((id) => vis.includes(id));
+    if (sel.length) return new Set(sel);
+    return vis.length < this.state.portfolios.length ? new Set(vis) : null;
   },
 
   fx() {

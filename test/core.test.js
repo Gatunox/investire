@@ -465,3 +465,14 @@ test('acción de EE.UU. que no trae Data912: Finnhub con clave; si no, aproximad
   assert.equal(cedearSpread(1000), 0.5);
   market.arRaw = {}; market.us = {}; market.ar = {}; market.ts = null;
 });
+
+test('última actividad de una cartera: operaciones, movimientos y saldos', async () => {
+  const { lastActivity } = await import('../src/core/model.js');
+  const { s } = setup();
+  assert.equal(lastActivity(s, 'p1'), null);
+  s.txs.push(tx({ pid: 'p1', date: '2026-03-01', kind: 'BUY', key: 'x', qty: 1, price: 1, ccy: 'ARS' }));
+  s.cash.push({ id: 'c1', pid: 'p1', ccy: 'ARS', amount: 0, date: '2026-02-01' });
+  s.cashMoves = [{ id: 'm1', cashId: 'c1', kind: 'IN', amount: 1, date: '2026-05-10' }];
+  s.txs.push(tx({ pid: 'p2', date: '2026-09-01', kind: 'BUY', key: 'x', qty: 1, price: 1, ccy: 'ARS' }));
+  assert.equal(lastActivity(s, 'p1'), '2026-05-10');
+});
