@@ -1,9 +1,10 @@
 // Cotizaciones remotas. Es lo ÚNICO que la app trae de internet: nunca se envía
 // ningún dato del usuario, sólo se piden listas públicas de precios.
-import { CRYPTO_IDS, TYPES, instrumentKey } from './model.js';
+import { CRYPTO_IDS, TYPES, CEDEAR_RATIOS, instrumentKey } from './model.js';
 import { pickRate, rateAt } from './fx.js';
 
 const D912 = 'https://data912.com/live/';
+const FINNHUB = 'https://finnhub.io/api/v1/quote';
 export const AR_LISTS = ['arg_cedears', 'arg_stocks', 'arg_bonds', 'arg_corp', 'arg_notes'];
 
 export const SOURCES = [
@@ -12,7 +13,7 @@ export const SOURCES = [
   { id: 'ar', name: 'Data912', site: 'https://data912.com', urls: AR_LISTS.map((l) => D912 + l),
     gives: 'CEDEARs, acciones argentinas, bonos, ONs y letras (BYMA, puede tener demora)' },
   { id: 'us', name: 'Data912', site: 'https://data912.com', urls: [D912 + 'usa_stocks'],
-    gives: 'Acciones y ETFs de EE.UU. (y precio del subyacente de los CEDEARs)' },
+    gives: 'Acciones de EE.UU. y algunos ETFs (y precio del subyacente de los CEDEARs). Lo que no trae y tiene CEDEAR se aproxima: CEDEAR × ratio ÷ CCL' },
   { id: 'crypto', name: 'CoinGecko', site: 'https://www.coingecko.com', urls: ['https://api.coingecko.com/api/v3/simple/price'],
     gives: 'Criptomonedas en USD con variación 24 h' },
   { id: 'gold', name: 'Gold-API', site: 'https://gold-api.com', urls: ['https://api.gold-api.com/price/XAU'],
@@ -20,6 +21,8 @@ export const SOURCES = [
   { id: 'fxHist', name: 'ArgentinaDatos', site: 'https://argentinadatos.com',
     urls: ['https://api.argentinadatos.com/v1/cotizaciones/dolares/bolsa', 'https://api.argentinadatos.com/v1/cotizaciones/dolares/contadoconliqui'],
     gives: 'MEP y CCL históricos: fijan el tipo de cambio de cada operación según su fecha' },
+  { id: 'finnhub', name: 'Finnhub', site: 'https://finnhub.io', urls: [FINNHUB],
+    gives: 'Acciones y ETFs de EE.UU. que no trae Data912 (GLD, VT…). Necesita tu clave gratuita de finnhub.io', key: true },
 ];
 
 async function getJSON(url, timeout = 20000) {
@@ -124,7 +127,7 @@ export async function fetchQuotes(state) {
     }).catch((e) => log.push({ src: 'DolarApi', ok: false, err: String(e.message || e) })));
   }
 
-  if (on.ar && (has('ar') || hasCedear)) {
+  if (on.ar && (has('ar') || hasCedear || has('us'))) { // con acciones de EE.UU.: para aproximar las que no trae Data912
     jobs.push(Promise.all(AR_LISTS.map((l) => getJSON(D912 + l).then((rows) => ({ l, rows }))))
       .then((lists) => {
         market.arRaw = {}; market.ar = {};
@@ -168,6 +171,20 @@ export async function fetchQuotes(state) {
 
   await Promise.all(jobs);
 
+  // Acciones / ETFs de EE.UU. que Data912 no trae: Finnhub (con clave) y si no, aproximado por su CEDEAR
+  const usMissing = [...new Set(insts.filter((i) => TYPES[i.type]?.src === 'us' && !market.us[i.symbol]).map((i) => i.symbol))];
+  const token = (state.settings.finnhubKey || '').trim();
+  const fh = {};
+  if (on.us && on.finnhub && token && usMissing.length) {
+    let err = null;
+    await Promise.all(usMissing.map((sym) => getJSON(`${FINNHUB}?symbol=${encodeURIComponent(sym)}&token=${encodeURIComponent(token)}`)
+      .then((d) => { if (d?.c > 0) fh[sym] = d; }).catch((e) => { err = err || e; })));
+    if (err && !Object.keys(fh).length) log.push({ src: 'Finnhub', ok: false, err: /HTTP 40[13]/.test(err.message) ? 'clave inválida' : String(err.message || err) });
+    else log.push({ src: 'Finnhub', ok: true, n: Object.keys(fh).length });
+  }
+  const ccl = fx?.ccl || state.quotes.fx?.ccl;
+  const spread = cedearSpread(ccl);
+
   for (const i of insts) {
     const src = TYPES[i.type]?.src;
     if (src === 'ar' && market.ts) {
@@ -176,9 +193,43 @@ export async function fetchQuotes(state) {
     } else if (src === 'us' && market.us[i.symbol]) {
       const x = market.usRaw[i.symbol];
       prices[i.key] = { price: market.us[i.symbol], ccy: 'USD', pct: x?.pct_change ?? null, ts: now, src: 'Data912' };
+    } else if (src === 'us' && fh[i.symbol]) {
+      const d = fh[i.symbol];
+      prices[i.key] = { price: d.c, ccy: 'USD', pct: d.dp ?? null, ts: d.t ? new Date(d.t * 1000).toISOString() : now, src: 'Finnhub' };
+    } else if (src === 'us') {
+      const q = fromCedear(i.symbol, ccl, cedearRatioOf(state, i.symbol));
+      if (q) prices[i.key] = { ...q, ts: now, src: 'CEDEAR ÷ CCL', approx: spread };
     }
   }
   return { fx, prices, log, ts: now };
+}
+
+// Ratio de un CEDEAR: el cargado en un instrumento de la cartera o el de la tabla
+function cedearRatioOf(state, symbol) {
+  const own = Object.values(state.instruments).find((x) => x.type === 'CEDEAR' && x.symbol === symbol && Number(x.ratio) > 0);
+  return Number(own?.ratio) || CEDEAR_RATIOS[symbol] || null;
+}
+
+// Precio en USD de una acción de EE.UU. a partir de su CEDEAR en BYMA: precio × ratio ÷ CCL
+export function fromCedear(symbol, ccl, ratio) {
+  const x = market.arRaw[symbol];
+  if (!x || x.list !== 'arg_cedears' || !(ccl > 0) || !(ratio > 0)) return null;
+  const p = lastPrice(x);
+  return p ? { price: (p * ratio) / ccl, ccy: 'USD', pct: x.pct_change ?? null } : null;
+}
+
+// Margen del precio aproximado, en %: cuánto se apartan hoy (percentil 90) los CEDEARs que
+// cotizan en los dos mercados. Con pocos casos para comparar, 1%.
+export function cedearSpread(ccl) {
+  const d = [];
+  for (const [sym, ratio] of Object.entries(CEDEAR_RATIOS)) {
+    const q = fromCedear(sym, ccl, ratio);
+    const u = market.us[sym];
+    if (q && u > 0 && market.arRaw[sym]?.v > 0) d.push(Math.abs(q.price / u - 1) * 100);
+  }
+  if (d.length < 5) return 1;
+  d.sort((a, b) => a - b);
+  return Math.max(0.1, Math.round(d[Math.floor(0.9 * (d.length - 1))] * 10) / 10);
 }
 
 export function cgId(inst) {

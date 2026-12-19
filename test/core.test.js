@@ -407,3 +407,61 @@ test('recordatorio de respaldo: sin datos no; sin respaldo sí; vence a los 30 d
   assert.equal(backupDue(s, '2027-01-18'), true);
   assert.equal(daysBetween('2026-11-19', '2026-12-19'), 30);
 });
+
+test('acción de EE.UU. que no trae Data912: Finnhub con clave; si no, aproximada por su CEDEAR con margen', async () => {
+  const { fetchQuotes, fromCedear, cedearSpread } = await import('../src/core/quotes.js');
+  const { s, add } = setup();
+  const gld = add('STOCK_US', 'GLD');
+  const vt = add('STOCK_US', 'VT');
+  const aapl = add('STOCK_US', 'AAPL');
+  s.settings.sources = { ...s.settings.sources, fx: false, crypto: false, gold: false, fxHist: false };
+  s.quotes.fx = { mep: 1700, ccl: 1750 };
+  const ced = [{ symbol: 'GLD', c: 11690, v: 1, pct_change: -1 }, { symbol: 'AAPL', c: 29750, v: 1 }];
+  const lists = { arg_cedears: ced, usa_stocks: [{ symbol: 'AAPL', c: 340 }] };
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    calls.push(url);
+    const u = new URL(url);
+    if (u.host === 'finnhub.io') {
+      if (u.searchParams.get('token') !== 'k') return { ok: false, status: 401, json: async () => ({}) };
+      return { ok: true, json: async () => (u.searchParams.get('symbol') === 'VT' ? { c: 140.5, dp: 0.4, t: 0 } : { c: 0 }) };
+    }
+    return { ok: true, json: async () => lists[u.pathname.split('/').pop()] || [] };
+  };
+  try {
+    // sin clave: no se llama a Finnhub; GLD sale del CEDEAR (ratio 50), VT queda sin precio
+    let r = await fetchQuotes(s);
+    assert.ok(!calls.some((u) => u.includes('finnhub')));
+    close(r.prices[gld].price, (11690 * 50) / 1750);
+    assert.equal(r.prices[gld].src, 'CEDEAR ÷ CCL');
+    assert.equal(r.prices[gld].approx, 1); // un solo CEDEAR para comparar: margen por defecto
+    assert.equal(r.prices[vt], undefined);
+    assert.equal(r.prices[aapl].src, 'Data912');
+    // con clave: VT de Finnhub; GLD (Finnhub no lo da en este caso) sigue aproximado; AAPL no se pide
+    s.settings.finnhubKey = 'k';
+    r = await fetchQuotes(s);
+    assert.equal(r.prices[vt].price, 140.5);
+    assert.equal(r.prices[vt].src, 'Finnhub');
+    assert.equal(r.prices[vt].approx, undefined);
+    assert.equal(r.prices[gld].src, 'CEDEAR ÷ CCL');
+    assert.ok(!calls.some((u) => u.includes('finnhub') && u.includes('AAPL')));
+    // clave inválida: lo avisa
+    s.settings.finnhubKey = 'mala';
+    r = await fetchQuotes(s);
+    assert.equal(r.log.find((l) => l.src === 'Finnhub').err, 'clave inválida');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  // margen: percentil 90 de lo que se apartan los CEDEARs que cotizan en los dos mercados
+  market.arRaw = {}; market.us = {};
+  const ratios = { AAPL: 20, MSFT: 30, KO: 5, JPM: 15, V: 18, PG: 15 };
+  const off = [0.1, -0.2, 0.3, -0.4, 0.5, 2];
+  Object.entries(ratios).forEach(([sym, ratio], i) => {
+    market.us[sym] = 100;
+    market.arRaw[sym] = { symbol: sym, c: (100 * (1 + off[i] / 100) * 1000) / ratio, v: 1, list: 'arg_cedears' };
+  });
+  close(fromCedear('AAPL', 1000, 20).price, 100.1);
+  assert.equal(cedearSpread(1000), 0.5);
+  market.arRaw = {}; market.us = {}; market.ar = {}; market.ts = null;
+});

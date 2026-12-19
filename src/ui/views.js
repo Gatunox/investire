@@ -341,7 +341,8 @@ function priceCell(inst, q, pf) {
   const ccy = resolveCcy(q.ccy, pf);
   const day = Number.isFinite(q.pct) ? `<span class="${cls(q.pct)}">${pct(q.pct)}</span>` : '';
   const per = TYPES[inst.type].basis === 100 ? ' c/100' : inst.type === 'GOLD' ? '/oz' : '';
-  return `<td class="n" title="${esc(q.src || '')} · ${q.ts ? new Date(q.ts).toLocaleString('es-AR') : ''}">${money(q.price, ccy)}${per}<span class="sub">${day} ${q.src === 'manual' ? `<span class="badge">manual</span><button class="ghost pe" data-act="price-edit" data-key="${esc(inst.key)}" title="Editar precio">✎</button>` : ''}</span></td>`;
+  const approx = q.approx ? `<span class="badge" title="Aproximado: precio del CEDEAR × ratio ÷ CCL. Hoy los CEDEARs que cotizan en los dos mercados se apartan hasta ±${num(q.approx, 1)}%. Para el precio exacto cargá una clave de Finnhub en Configuración.">≈ ±${num(q.approx, 1)}%</span>` : '';
+  return `<td class="n" title="${esc(q.src || '')} · ${q.ts ? new Date(q.ts).toLocaleString('es-AR') : ''}">${q.approx ? '≈ ' : ''}${money(q.price, ccy)}${per}<span class="sub">${day} ${approx}${q.src === 'manual' ? `<span class="badge">manual</span><button class="ghost pe" data-act="price-edit" data-key="${esc(inst.key)}" title="Editar precio">✎</button>` : ''}</span></td>`;
 }
 
 function pnlCell(pnl, p) {
@@ -693,7 +694,7 @@ function renderSettings(app, c) {
   const fx = s.quotes.fx || {};
   const logBy = Object.fromEntries((s.quotes.log || []).map((l) => [l.src, l]));
   const srcLog = (src) => {
-    const keys = { fx: ['DolarApi'], ar: ['Data912 BYMA'], us: ['Data912 USA'], crypto: ['CoinGecko'], gold: ['Gold-API'], fxHist: [] }[src.id];
+    const keys = { fx: ['DolarApi'], ar: ['Data912 BYMA'], us: ['Data912 USA'], crypto: ['CoinGecko'], gold: ['Gold-API'], fxHist: [], finnhub: ['Finnhub'] }[src.id];
     const l = keys.map((k) => logBy[k]).find(Boolean);
     if (!l) return '';
     return l.ok ? `<span class="badge pos">OK · ${l.n}</span>` : `<span class="badge neg" title="${esc(l.err)}">error</span>`;
@@ -748,7 +749,8 @@ function renderSettings(app, c) {
         <div class="s-col"><div class="s-lbl small" style="margin-bottom:4px">Fuentes <span class="faint">— sólo se piden listas públicas, nunca se envían tus datos</span></div>
           ${SOURCES.map((src) => `<div class="src-row">
             <input type="checkbox" data-change="src-toggle" data-id="${src.id}" ${st.sources[src.id] ? 'checked' : ''} aria-label="Usar ${esc(src.name)}">
-            <div class="small"><b>${esc(src.name)}</b> — ${esc(src.gives)}<br>${src.urls.map((u) => `<code>${esc(u)}</code>`).join(' ')}</div>
+            <div class="small"><b>${esc(src.name)}</b> — ${esc(src.gives)}<br>${src.urls.map((u) => `<code>${esc(u)}</code>`).join(' ')}
+              ${src.key ? `<label class="f" style="margin-top:6px">Clave (API key) <input name="finnhub-key" data-change="finnhub-key" value="${esc(st.finnhubKey || '')}" placeholder="pegá tu clave" autocomplete="off" spellcheck="false"><span class="hint">Gratis en <a href="https://finnhub.io/register" target="_blank" rel="noopener">finnhub.io/register</a>. Queda sólo en este navegador; se envía únicamente a Finnhub.</span></label>` : ''}</div>
             <div>${srcLog(src)}</div></div>`).join('')}
         </div>
       </div></section>
@@ -815,7 +817,7 @@ export function pricesTable(app) {
       return `<tr><td><b>${esc(label(i))}</b>${i.type === 'GOLD' ? '<span class="sub">por onza troy fina</span>' : TYPES[i.type].basis === 100 ? '<span class="sub">cada 100 VN</span>' : ''}</td><td class="small muted">${TYPES[i.type].label}</td>
         <td class="n"><input class="n" style="width:120px" inputmode="decimal" value="${q ? num(q.price, q.price < 10 ? 4 : 2) : ''}" data-change="price-manual" data-key="${esc(i.key)}"></td>
         <td><select style="width:auto" data-change="price-ccy" data-key="${esc(i.key)}">${['ARS', 'USD', 'MEP', 'CCL'].map((k) => `<option value="${k}" ${(q?.ccy || def) === k ? 'selected' : ''}>${k === 'USD' ? 'USD (de la cartera)' : CCY_LABEL[k]}</option>`).join('')}</select></td>
-        <td class="small">${esc(q?.src || '—')}${q?.ts ? `<span class="sub">${ago(q.ts)}</span>` : ''}</td>
+        <td class="small">${esc(q?.src || '—')}${q?.approx ? ` <span class="badge">≈ ±${num(q.approx, 1)}%</span>` : ''}${q?.ts ? `<span class="sub">${ago(q.ts)}</span>` : ''}</td>
         <td><input type="checkbox" data-change="price-pin" data-key="${esc(i.key)}" ${i.pinManual ? 'checked' : ''} aria-label="Fijar precio"></td></tr>`;
     }).join('')}</tbody></table></div>`;
 }

@@ -231,6 +231,7 @@ export const actions = {
     fx.ts = new Date().toISOString();
     app.commit();
   },
+  'finnhub-key'(el) { app.state.settings.finnhubKey = el.value.trim(); app.commit(); refreshQuotes({ manualClick: true }); },
   'src-toggle'(el) { app.state.settings.sources[el.dataset.id] = el.checked; app.commit(); },
   'price-manual'(el) { setManualPrice(el.dataset.key, el.value); },
   // precio manual: el lápiz de Posiciones abre la edición en la misma celda
