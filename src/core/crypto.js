@@ -43,6 +43,12 @@ export async function decryptEnvelope(env, pin) {
   }
 }
 
+// Descifra con la clave de una sesión abierta (sin volver a derivarla del PIN)
+export async function decryptWithSession(env, session) {
+  const buf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(env.iv) }, session.key, unb64(env.data));
+  return td.decode(buf);
+}
+
 export async function newSession(pin, iter = ITER) {
   const salt = newSalt();
   return { key: await deriveKey(pin, salt, iter), salt, iter };

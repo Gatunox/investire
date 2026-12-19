@@ -3,9 +3,10 @@
 // clave sólo vive en memoria mientras la sesión está abierta.
 import { emptyState, today, cashBalance } from './model.js';
 import { cashFx } from './fx.js';
-import { isEnvelope, encryptText, decryptEnvelope, newSession } from './crypto.js';
+import { isEnvelope, encryptText, decryptEnvelope, decryptWithSession, newSession } from './crypto.js';
 
-const KEY = 'investire:v1';
+export const KEY = 'investire:v1';
+const BAD_PREFIX = 'investire:ilegible:'; // copias de datos que no se pudieron leer
 const UI_KEY = 'investire:ui'; // apariencia, sin datos: para pintar la pantalla de bloqueo
 
 let session = null;            // { key, salt, iter } mientras está desbloqueado
@@ -13,17 +14,39 @@ let pending = Promise.resolve();
 
 export const hasPin = () => !!session;
 
-// { state } si está en claro, o { locked: true } si hace falta el PIN
+// { state } si está en claro, o { locked: true } si hace falta el PIN.
+// Si lo guardado no se puede leer, se arranca vacío pero antes se aparta una copia
+// (para que el próximo guardado no la pise): { state, corrupt: { raw, backupKey } }.
+// backupKey es null si no hubo lugar para la copia: entonces no hay que guardar nada.
 export function load() {
+  let raw = null;
   try {
-    const raw = localStorage.getItem(KEY);
+    raw = localStorage.getItem(KEY);
     if (!raw) return { state: emptyState() };
     const d = JSON.parse(raw);
     if (isEnvelope(d)) return { locked: true };
     return { state: migrate(d) };
   } catch (e) {
     console.error('No se pudo leer el estado guardado', e);
-    return { state: emptyState() };
+    let backupKey = BAD_PREFIX + new Date().toISOString();
+    try { localStorage.setItem(backupKey, raw); } catch { backupKey = null; }
+    return { state: emptyState(), corrupt: { raw, backupKey } };
+  }
+}
+
+// Releer lo guardado (otra pestaña lo cambió). Con PIN se descifra con la clave de la
+// sesión; si no sirve (otra pestaña cambió el PIN) se cierra la sesión: { locked: true }.
+export async function reload() {
+  const raw = localStorage.getItem(KEY);
+  let d = null;
+  try { d = raw && JSON.parse(raw); } catch { return load(); }
+  if (!isEnvelope(d)) { session = null; return load(); }
+  if (!session) return { locked: true };
+  try {
+    return { state: migrate(JSON.parse(await decryptWithSession(d, session))) };
+  } catch {
+    session = null;
+    return { locked: true };
   }
 }
 

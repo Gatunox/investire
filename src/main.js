@@ -1,5 +1,5 @@
 // Investire — punto de entrada: estado, render, acciones y refresco de cotizaciones.
-import { load, save, takeSnapshot, savedUI, unlock, lock, hasPin } from './core/store.js';
+import { load, reload, save, takeSnapshot, savedUI, unlock, lock, hasPin, KEY } from './core/store.js';
 import { defaultUI } from './core/model.js';
 import { fetchQuotes, ensureFxHistory, mergeArTwins } from './core/quotes.js';
 import { runLedger } from './core/ledger.js';
@@ -15,6 +15,7 @@ const loaded = load();
 export const app = {
   state: loaded.state || null,
   locked: !!loaded.locked,
+  corrupt: loaded.corrupt || null, // datos guardados ilegibles: ver aviso en pantalla
   view: { settings: false, tab: 'resumen', pnlBasis: null, split: false, typeFilter: '', txFilter: '', reportYear: null },
   busy: false,
   lastLog: null,
@@ -22,6 +23,8 @@ export const app = {
 
   commit() {
     if (this.locked) return;
+    // datos ilegibles sin copia aparte: no se guarda nada hasta que el usuario los descargue
+    if (this.corrupt && !this.corrupt.backupKey) { this.render(); return; }
     try { save(this.state)?.catch?.((e) => toast('No se pudo guardar: ' + e.message)); } catch (e) { toast('No se pudo guardar: ' + e.message); }
     this.render();
   },
@@ -104,13 +107,15 @@ export function toast(msg, ms = 2600) {
 
 // ── cotizaciones ──────────────────────────────────────────────────────────
 export async function refreshQuotes({ manualClick = false, force = false } = {}) {
-  const s = app.state;
+  let s = app.state;
   if (app.busy || app.locked) return;
   if (s.settings.refresh === 'manual' && !manualClick && !force) return;
   app.busy = true;
   app.render();
   try {
     const r = await fetchQuotes(s);
+    s = app.state; // pudo recargarse desde otra pestaña (o bloquearse) mientras se esperaba
+    if (!s) return;
     if (r.fx) s.quotes.fx = { ...s.quotes.fx, ...r.fx };
     mergeArTwins(s);
     for (const [k, q] of Object.entries(r.prices)) {
@@ -128,7 +133,7 @@ export async function refreshQuotes({ manualClick = false, force = false } = {})
     app.busy = false;
     app.commit();
   }
-  if (s.settings.sources.fxHist && s.settings.refresh !== 'manual') ensureFxHistory().catch(() => {});
+  if (s?.settings.sources.fxHist && s.settings.refresh !== 'manual') ensureFxHistory().catch(() => {});
 }
 
 export function schedule() {
@@ -173,6 +178,24 @@ export async function unlockWith(pin) {
   if (state.settings.refresh !== 'manual') refreshQuotes();
   schedule();
 }
+
+// ── varias pestañas ─────────────────────────────────────────────────────
+// Si otra pestaña guarda, ésta relee los datos para no pisarlos con una versión vieja.
+window.addEventListener('storage', async (e) => {
+  if (e.key !== KEY && e.key !== null) return;
+  const r = await reload();
+  const open = document.querySelectorAll('dialog[open]');
+  open.forEach((d) => d.close());
+  if (r.locked) {
+    if (!app.locked) { app.state = null; app.locked = true; clearInterval(app.timer); }
+  } else {
+    app.state = r.state;
+    app.locked = false;
+    schedule(); // la frecuencia de actualización pudo cambiar
+  }
+  app.render();
+  if (!app.locked) toast(open.length ? 'Los datos cambiaron en otra pestaña: se recargaron y se cerró el formulario abierto' : 'Datos actualizados desde otra pestaña', 4000);
+});
 
 // ── eventos (delegación) ─────────────────────────────────────────────────
 function dispatch(e, attr) {

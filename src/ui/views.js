@@ -65,6 +65,16 @@ const LBL = (k) => (SHOW.length === 1 && k === 'CCL' ? 'USD' : CCY_LABEL[k]);
 let TAGS = false;
 const tag = (k) => (TAGS || SHOW.length > 1 ? `<span class="ct">${k}</span>` : '');
 
+// Aviso de datos guardados que no se pudieron leer (store.load)
+function corruptNote(app) {
+  const c = app.corrupt;
+  if (!c) return '';
+  return `<div class="note w" style="margin-bottom:14px"><b>No se pudieron leer los datos guardados en este navegador</b> (están dañados), así que se abrió sin datos.
+    ${c.backupKey ? 'Se guardó una copia aparte de lo dañado; nada se perdió todavía.' : '<b>No hubo lugar para guardar una copia: hasta que la descargues no se guarda ningún cambio.</b>'}
+    Descargala y, si tenés un respaldo exportado, importalo desde Configuración.
+    <a href="#" data-act="corrupt-download">Descargar los datos dañados</a>${c.backupKey ? ' · <a href="#" data-act="corrupt-dismiss">Ocultar aviso</a>' : ''}</div>`;
+}
+
 export function renderApp(app) {
   if (app.locked) return renderLock(app);
   const s = app.state;
@@ -88,7 +98,7 @@ export function renderApp(app) {
     <nav class="tabs">${tabs.map(([id, l]) => `<button class="${tab === id ? 'on' : ''}" data-act="tab" data-tab="${id}">${l}</button>`).join('')}</nav>
   </div></header>
   <div class="wrap">
-    <main>${body}</main>
+    <main>${corruptNote(app)}${body}</main>
     <footer class="foot">
       <span>Investire ${esc(VERSION)}</span>
       <span>Tus datos quedan sólo en este navegador.</span>

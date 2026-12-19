@@ -250,6 +250,11 @@ export const actions = {
   },
   'price-pin'(el) { app.state.instruments[el.dataset.key].pinManual = el.checked; app.commit(); },
 
+  'corrupt-download'() {
+    download(`investire-datos-danados-${today()}.txt`, app.corrupt.raw, 'text/plain');
+    if (!app.corrupt.backupKey) { app.corrupt = null; app.commit(); }
+  },
+  'corrupt-dismiss'() { app.corrupt = null; app.render(); },
   export() {
     download(`investire-respaldo-${today()}.json`, exportJSON(app.state), 'application/json');
     toast('Respaldo descargado');
@@ -259,6 +264,7 @@ export const actions = {
     inp.onchange = async () => {
       const file = inp.files[0];
       if (!file) return;
+      if (app.corrupt && !app.corrupt.backupKey) { toast('Primero descargá los datos dañados (aviso de arriba)'); return; }
       try {
         const st = importJSON(await file.text());
         if (app.state.txs.length && !await confirmDialog({ title: 'Restaurar respaldo', message: 'Esto reemplaza todos los datos actuales por los del respaldo.', ok: 'Reemplazar' })) return;
