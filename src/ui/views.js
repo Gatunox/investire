@@ -425,7 +425,7 @@ function posTable(app, c, all) {
     const nccy = nativeCcy(x.inst, x.pf, x.quote);
     const avg = x.qty ? x.basis[nccy] / x.qty / unitFactor(x.inst) : 0;
     return `<tr class="click" data-act="inst-open" data-key="${esc(x.inst.key)}">
-      <td class="sym-cell"><b>${esc(label(x.inst))}</b>${byAsset ? `<span class="sub">${TYPES[x.inst.type].label}</span>` : ''}${x.inst.name && x.inst.type !== 'GOLD' && !isDeposit(x.inst) ? `<span class="sub">${esc(x.inst.name)}</span>` : ''}${combined ? `<span class="sub">${x.pfs.map((p) => esc(p?.name)).join(' · ')}</span>` : ''}</td>
+      <td class="sym-cell"><b>${esc(label(x.inst))}</b>${x.inst.name && x.inst.type !== 'GOLD' && !isDeposit(x.inst) ? `<span class="sub">${esc(x.inst.name)}</span>` : ''}${byAsset || combined ? `<span class="sub">${[...(byAsset ? [TYPES[x.inst.type].label] : []), ...(combined ? x.pfs.map((p) => p?.name) : [])].map(esc).join(' · ')}</span>` : ''}</td>
       ${qtyCell(x.inst, x.qty)}
       ${col.avg && isDeposit(x.inst) ? '<td class="n faint">—</td>' : ''}${col.avg && !isDeposit(x.inst) ? `<td class="n">${money(avg, nccy)}${TYPES[x.inst.type].basis === 100 ? ' c/100' : ''}</td>` : ''}
       ${col.price ? priceCell(x.inst, x.quote, x.pf) : ''}
