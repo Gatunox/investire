@@ -93,7 +93,7 @@ export function renderApp(app) {
       <span class="spacer"></span>
       ${quoteStatus(app)}
       <button class="gear eye${s.settings.ui.hideValues ? ' on' : ''}" data-act="values-toggle" title="${s.settings.ui.hideValues ? 'Mostrar los importes' : 'Ocultar los importes (los activos siguen a la vista)'}" aria-pressed="${!!s.settings.ui.hideValues}">${s.settings.ui.hideValues ? EYE_OFF : EYE}</button>
-      ${hasPin() ? '<button class="gear" data-act="lock-now" title="Bloquear ahora">🔒</button>' : ''}
+      ${hasPin() ? `<button class="gear" data-act="lock-now" title="Bloquear ahora" aria-label="Bloquear ahora">${LOCK}</button>` : ''}
       <button class="gear" data-act="settings-open" title="Configuración">⚙</button>
     </div>
     ${s.portfolios.length ? pfBar(app) : ''}
@@ -146,6 +146,7 @@ function pfBar(app) {
   </div>`;
 }
 
+const LOCK = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
 const EYE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_OFF = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7c2 0 3.8.7 5.2 1.6M22 12s-3.5 7-10 7c-2 0-3.8-.7-5.2-1.6"/><path d="M3 3l18 18"/></svg>';
 
@@ -795,7 +796,7 @@ function renderSettings(app, c) {
           <p class="small muted">Los datos están <b>cifrados con tu PIN</b>. Sin él no se pueden ver, ni entrando a la página ni mirando el almacenamiento del navegador.</p>
           ${srow('Bloquear tras', `<select data-change="lock-minutes" style="width:auto">${[1, 2, 5, 10, 15, 30, 60].map((m) => `<option value="${m}" ${Number(st.lockMinutes || 5) === m ? 'selected' : ''}>${m} min sin actividad</option>`).join('')}</select>`)}
           ${srow('PIN', '<span class="toolbar"><button data-act="pin-change">Cambiar PIN</button><button data-act="pin-remove">Quitar PIN</button></span>')}
-          ${srow('', '<button data-act="lock-now">🔒 Bloquear ahora</button>')}`
+          ${srow('', `<button data-act="lock-now" class="ico">${LOCK} Bloquear ahora</button>`)}`
         : `<p class="small muted">Hoy cualquiera que abra esta página en este navegador ve tus datos. Con un PIN se guardan cifrados y se piden al entrar y después de un rato sin uso.</p>
           ${srow('PIN', '<button class="primary" data-act="pin-set">Configurar PIN…</button>')}`}
       </div></section>
