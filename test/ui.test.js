@@ -1,0 +1,189 @@
+// Tests de la interfaz: la app entera corriendo sobre un DOM emulado (happy-dom),
+// manejada como lo haría el usuario (clicks, formularios) y mirando lo que se ve.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { GlobalRegistrator } from '@happy-dom/global-registrator';
+
+GlobalRegistrator.register({ url: 'http://localhost:5180/' });
+document.body.innerHTML = '<div id="app"></div><dialog id="modal"></dialog><div id="toast"></div>';
+globalThis.fetch = async () => { throw new Error('sin red en los tests'); };
+
+const { emptyState } = await import('../src/core/model.js');
+const { KEY } = await import('../src/core/store.js');
+// sin actualización automática de cotizaciones: los tests no salen a internet
+const s0 = emptyState();
+s0.settings.refresh = 'manual';
+localStorage.setItem(KEY, JSON.stringify(s0));
+const { app } = await import('../src/main.js');
+
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => [...document.querySelectorAll(sel)];
+const main = () => $('main').textContent.replace(/\s+/g, ' ');
+const toastText = () => $('#toast').textContent;
+async function click(sel) {
+  const el = typeof sel === 'string' ? $(sel) : sel;
+  assert.ok(el, `no está ${sel}`);
+  el.click();
+  await tick();
+}
+const tab = (id) => click(`nav.tabs [data-tab="${id}"]`);
+// completa un campo del formulario abierto como lo haría el usuario
+function fill(name, value) {
+  const el = $(`#modal [name="${name}"]`);
+  assert.ok(el, `el formulario no tiene ${name}`);
+  el.value = value;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+const submit = async () => { $('#modal form').requestSubmit(); await tick(); };
+const pf = (name) => app.state.portfolios.find((p) => p.name === name);
+
+before(async () => {
+  await tick();
+  await click('[data-act="demo"]');
+});
+after(async () => { await GlobalRegistrator.unregister(); });
+
+test('arranca con datos de ejemplo y muestra el Resumen', () => {
+  assert.ok(app.state.portfolios.length >= 2);
+  assert.match(main(), /Total en ARS/);
+  const tabs = $$('nav.tabs button').map((b) => b.textContent.trim());
+  for (const t of ['Resumen', 'Posiciones', 'Operaciones', 'Efectivo', 'Reporte anual']) assert.ok(tabs.includes(t), t);
+});
+
+test('cada pestaña se dibuja sin errores', async () => {
+  for (const id of $$('nav.tabs button').map((b) => b.dataset.tab)) {
+    await tab(id); // cada render reemplaza los botones: se buscan de nuevo
+    assert.ok($(`nav.tabs [data-tab="${id}"]`).classList.contains('on'), id);
+    assert.ok($('main').children.length > 0, id);
+  }
+  await tab('resumen');
+});
+
+test('cargar una compra de CEDEAR: aparece en Operaciones y descuenta el efectivo', async () => {
+  const ar = pf('Broker AR (ejemplo)');
+  const ars = app.state.cash.find((c) => c.pid === ar.id && c.ccy === 'ARS');
+  const { cashBalance } = await import('../src/core/model.js');
+  const before = cashBalance(app.state, ars);
+  const n = app.state.txs.length;
+  await tab('operaciones');
+  await click('[data-act="tx-new"]');
+  assert.ok($('#modal').open);
+  fill('pid', ar.id);
+  fill('kind', 'BUY');
+  fill('type', 'CEDEAR');
+  fill('symbol', 'MELI');
+  fill('ccy', 'ARS');
+  fill('cashId', ars.id);
+  fill('qty', '10');
+  fill('price', '20000');
+  await submit();
+  assert.equal($('#modal').open, false, toastText());
+  assert.equal(app.state.txs.length, n + 1);
+  const t = app.state.txs.at(-1);
+  assert.equal(t.kind, 'BUY');
+  assert.equal(app.state.instruments[t.key].symbol, 'MELI');
+  assert.match(main(), /MELI/);
+  assert.ok(cashBalance(app.state, ars) <= before - 200000); // bruto + comisión
+});
+
+test('no deja vender lo que no está en la cartera', async () => {
+  const ar = pf('Broker AR (ejemplo)');
+  const n = app.state.txs.length;
+  await click('[data-act="tx-new"]');
+  fill('pid', ar.id);
+  fill('kind', 'SELL');
+  fill('type', 'CEDEAR');
+  fill('symbol', 'NVDA');
+  fill('qty', '5');
+  fill('price', '100');
+  await submit();
+  assert.ok($('#modal').open, 'el formulario sigue abierto');
+  assert.match(toastText(), /no se puede vender/);
+  assert.equal(app.state.txs.length, n);
+  $('#modal').close();
+});
+
+test('el "monto total" calcula el precio', async () => {
+  await click('[data-act="tx-new"]');
+  fill('type', 'CEDEAR');
+  fill('qty', '4');
+  fill('gross', '1000');
+  assert.equal(Number($('#modal [name="price"]').value.replace(',', '.')), 250);
+  $('#modal').close();
+});
+
+test('cobro con concepto Gastos / comisión: cambia la etiqueta y el resumen', async () => {
+  await click('[data-act="tx-new"]');
+  fill('kind', 'INCOME');
+  fill('sub', 'FEE');
+  fill('amount', '246.18');
+  assert.equal($('#amtlbl').textContent, 'Importe descontado');
+  assert.match($('#txcalc').textContent, /Gastos del cobro: −/);
+  fill('sub', 'DIV');
+  assert.equal($('#amtlbl').textContent, 'Importe cobrado');
+  $('#modal').close();
+});
+
+test('Posiciones: el selector de monedas nunca queda vacío', async () => {
+  await tab('posiciones');
+  const on = () => $$('[data-act="pos-ccy"]').filter((b) => b.classList.contains('on')).map((b) => b.dataset.ccy);
+  const first = on();
+  assert.equal(first.length, 1);
+  await click(`[data-act="pos-ccy"][data-ccy="${first[0]}"]`); // apagar la única
+  assert.deepEqual(on(), first);
+  const other = $$('[data-act="pos-ccy"]').find((b) => !b.classList.contains('on')).dataset.ccy;
+  await click(`[data-act="pos-ccy"][data-ccy="${other}"]`);
+  assert.equal(on().length, 2);
+  assert.match(main(), /Total inversiones/);
+});
+
+test('recordatorio de respaldo: se muestra y "Recordarme" lo pospone', async () => {
+  app.state.settings.backupDue = null;
+  await tab('resumen');
+  assert.match(main(), /Todavía no descargaste un respaldo/);
+  await click('[data-act="backup-later"]');
+  assert.ok(app.state.settings.backupDue > new Date().toISOString().slice(0, 10));
+  assert.doesNotMatch(main(), /descargaste un respaldo/);
+});
+
+test('aviso de datos dañados: se muestra y se puede ocultar', async () => {
+  app.corrupt = { raw: '{roto', backupKey: 'investire:ilegible:x' };
+  app.render();
+  assert.match(main(), /No se pudieron leer los datos guardados/);
+  await click('[data-act="corrupt-dismiss"]');
+  assert.doesNotMatch(main(), /No se pudieron leer/);
+});
+
+test('datos sin copia aparte: no se guarda nada', async () => {
+  const saved = localStorage.getItem(KEY);
+  app.corrupt = { raw: '{roto', backupKey: null };
+  app.state.portfolios[0].name = 'No debería guardarse';
+  app.commit();
+  assert.equal(localStorage.getItem(KEY), saved);
+  assert.match(main(), /hasta que la descargues no se guarda ningún cambio/);
+  app.corrupt = null;
+  app.state.portfolios[0].name = 'Broker AR (ejemplo)';
+  app.commit();
+});
+
+test('otra pestaña guarda: ésta relee los datos y cierra el formulario abierto', async () => {
+  await tab('operaciones');
+  await click('[data-act="tx-new"]');
+  const other = JSON.parse(localStorage.getItem(KEY));
+  other.portfolios[0].name = 'Cambiada en otra pestaña';
+  localStorage.setItem(KEY, JSON.stringify(other));
+  window.dispatchEvent(new StorageEvent('storage', { key: KEY }));
+  await tick(10);
+  assert.equal(app.state.portfolios[0].name, 'Cambiada en otra pestaña');
+  assert.equal($('#modal').open, false);
+  assert.match(toastText(), /otra pestaña/);
+});
+
+test('los nombres se escapan al dibujarse', async () => {
+  app.state.portfolios[0].name = '<img src=x onerror=alert(1)>';
+  app.commit();
+  assert.equal($$('main img, header img').length, 0);
+  assert.match($('header').textContent, /<img src=x/);
+});
