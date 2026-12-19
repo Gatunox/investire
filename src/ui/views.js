@@ -492,7 +492,7 @@ function tabOperaciones(app, c) {
       <button class="primary" data-act="tx-new">+ Nueva operación</button></div>
     ${fees ? `<p class="small muted" style="margin-bottom:8px">Comisión efectiva promedio de estas operaciones: <b>${num(fees.pct, 3)}%</b> (${fees.n} operaciones con comisión).</p>` : ''}
     ${list.length ? `<div class="tbl-wrap"><table>
-      <thead><tr><th>Fecha</th><th>Cartera</th><th>Tipo</th><th>Activo</th><th class="n">Cantidad</th><th class="n">Precio</th><th class="n">Comisión</th><th class="n">Total</th><th class="n">TC MEP / CCL</th><th>Nota</th><th></th></tr></thead>
+      <thead><tr><th>Fecha</th><th>Cartera</th><th>Operación</th><th>Activo</th><th>Tipo de activo</th><th class="n">Cantidad</th><th class="n">Precio</th><th class="n">Comisión</th><th class="n">Total</th><th class="n">TC MEP / CCL</th><th>Nota</th><th></th></tr></thead>
       <tbody>${list.map((t) => {
         const inst = s.instruments[t.key];
         if (!inst) return '';
@@ -503,6 +503,7 @@ function tabOperaciones(app, c) {
           <td>${date(t.date)}</td><td>${esc(pfName(t.pid))}</td>
           <td><span class="badge ${t.kind === 'BUY' ? 'pos' : t.kind === 'SELL' ? 'neg' : ''}">${esc(kind)}</span></td>
           <td><b>${esc(label(inst))}</b></td>
+          <td class="small muted">${esc(TYPES[inst.type].label)}</td>
           <td class="n">${t.kind === 'INCOME' ? '' : qty(t.qty)}</td>
           <td class="n">${t.kind === 'INCOME' ? '' : money(t.price, t.ccy)}</td>
           <td class="n">${t.fee ? money(t.fee, t.ccy) : ''}</td>
