@@ -1,5 +1,5 @@
 // Vistas: cada pestaña es una función que devuelve HTML a partir del estado.
-import { CASH_CCYS, pfCcys, isDeposit, depositMaturity, cryptoClass, CASH_CONCEPTS, txCashAmount, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor, incomeAmount } from '../core/model.js';
+import { CASH_CCYS, pfCcys, isDeposit, depositMaturity, cryptoClass, CASH_CONCEPTS, txCashAmount, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, today, unitFactor, incomeAmount, backupDue, daysBetween, BACKUP_DAYS, BACKUP_SNOOZE } from '../core/model.js';
 import { SOURCES, market } from '../core/quotes.js';
 import { kindLabel, sortTxs } from '../core/ledger.js';
 import { cedearRatio, estimateRatio } from '../core/valuation.js';
@@ -287,6 +287,12 @@ function banners(c) {
       <div class="toolbar" style="margin-top:8px">${expiryButtons(e)}</div></div>`);
   }
   if (!c.fx) out.push(`<div class="note w" style="margin-bottom:14px">No hay tipo de cambio: no se pueden mostrar las tres monedas. <a href="#" data-act="settings-open" data-sec="cotizaciones">Actualizá las cotizaciones o cargá el MEP y CCL a mano</a>.</div>`);
+  const st = APP.state.settings;
+  if (backupDue(APP.state)) {
+    const last = st.lastBackup ? `Tu último respaldo es del ${date(st.lastBackup)} (hace ${daysBetween(st.lastBackup, today())} días).` : 'Todavía no descargaste un respaldo.';
+    out.push(`<div class="note w" style="margin-bottom:14px">${last} Tus datos viven sólo en este navegador: si se borran los datos del sitio o cambiás de equipo, se pierden.
+      <a href="#" data-act="export">Descargar respaldo</a> · <a href="#" data-act="backup-later">Recordarme en ${BACKUP_SNOOZE} días</a></div>`);
+  }
   const miss = c.totals.missing;
   if (miss.length) {
     const names = [...new Set(miss.map((r) => label(r.inst)))];
@@ -777,7 +783,8 @@ function renderSettings(app, c) {
         <div class="s-title">Datos locales<button class="s-toggle" data-act="sec-toggle" data-sec="datos" aria-label="Mostrar u ocultar Datos locales">${secSign('datos')}</button></div>
         <div class="s-body">
         <p class="small muted">Todo vive sólo en este navegador. Si borrás los datos del sitio o cambiás de equipo, se pierden: bajá un respaldo seguido (no está cifrado, guardalo en un lugar seguro).</p>
-        ${srow('Respaldo', '<span class="toolbar"><button data-act="export">Descargar .json</button><button data-act="import">Restaurar</button></span>')}
+        ${srow('Respaldo', '<span class="toolbar"><button data-act="export">Descargar .json</button><button data-act="import">Restaurar</button></span>',
+          `${st.lastBackup ? `Último: ${date(st.lastBackup)}` : 'Todavía no descargaste ninguno'} · recordatorio cada ${BACKUP_DAYS} días`)}
         ${srow('Borrar', '<button class="danger" data-act="reset">⚠ Borrar todos los datos</button>')}
       </div></section>
 

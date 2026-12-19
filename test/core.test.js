@@ -394,3 +394,16 @@ test('gastos del cobro: se cargan aparte, en su moneda, y restan del cobro y del
   close(cashBalance(s, ars), 1000 - 246.18);
   close(runLedger(s, {}).positions.get('p1|' + v).income.ARS, 42.5 * 1700 - 246.18);
 });
+
+test('recordatorio de respaldo: sin datos no; sin respaldo sí; vence a los 30 días o al posponer', async () => {
+  const { backupDue, addDays, daysBetween } = await import('../src/core/model.js');
+  const { s } = setup();
+  assert.equal(backupDue(s, '2026-12-19'), false);
+  s.txs.push(tx({ pid: 'p1', date: '2026-01-01', kind: 'BUY', key: 'x', qty: 1, price: 1, ccy: 'ARS' }));
+  assert.equal(backupDue(s, '2026-12-19'), true);
+  s.settings.backupDue = addDays('2026-12-19', 30);
+  assert.equal(s.settings.backupDue, '2027-01-18');
+  assert.equal(backupDue(s, '2027-01-17'), false);
+  assert.equal(backupDue(s, '2027-01-18'), true);
+  assert.equal(daysBetween('2026-11-19', '2026-12-19'), 30);
+});

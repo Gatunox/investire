@@ -182,6 +182,18 @@ export function today() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+// Recordatorio de respaldo: vence BACKUP_DAYS después del último descargado ("Más tarde" lo
+// pospone BACKUP_SNOOZE). Sin fecha guardada (nunca se descargó uno) se muestra ya.
+export const BACKUP_DAYS = 30;
+export const BACKUP_SNOOZE = 7;
+export function addDays(d, n) {
+  const x = new Date(d + 'T12:00:00Z');
+  x.setUTCDate(x.getUTCDate() + n);
+  return x.toISOString().slice(0, 10);
+}
+export const daysBetween = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 864e5);
+export const backupDue = (state, d = today()) => state.txs.length > 0 && !(state.settings.backupDue > d);
+
 // Paneles del Resumen y columnas de Posiciones que se pueden mostrar u ocultar
 export const PANELS = {
   totales: 'Totales (ARS · MEP · CCL)',

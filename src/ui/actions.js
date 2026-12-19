@@ -1,7 +1,7 @@
 // Acciones de la UI (data-act para clicks, data-change para cambios).
 import { app, toast, refreshQuotes, schedule, clearThemeOverride, lockNow } from '../main.js';
 import { wipe } from '../core/store.js';
-import { isDeposit, depositMaturity, depositFactor, emptyState, uid, cashAccountFor, today, instrumentKey, defaultUI, TYPES, CCY_LABEL, CCYS, FLOW_TYPES, incomeAmount } from '../core/model.js';
+import { isDeposit, depositMaturity, depositFactor, emptyState, uid, cashAccountFor, today, instrumentKey, defaultUI, TYPES, CCY_LABEL, CCYS, FLOW_TYPES, incomeAmount, addDays, BACKUP_DAYS, BACKUP_SNOOZE } from '../core/model.js';
 import { exportJSON, importJSON } from '../core/store.js';
 import { buildReport } from '../core/report.js';
 import { sortTxs, kindLabel, runLedger } from '../core/ledger.js';
@@ -257,8 +257,12 @@ export const actions = {
   'corrupt-dismiss'() { app.corrupt = null; app.render(); },
   export() {
     download(`investire-respaldo-${today()}.json`, exportJSON(app.state), 'application/json');
+    app.state.settings.lastBackup = today();
+    app.state.settings.backupDue = addDays(today(), BACKUP_DAYS);
+    app.commit();
     toast('Respaldo descargado');
   },
+  'backup-later'() { app.state.settings.backupDue = addDays(today(), BACKUP_SNOOZE); app.commit(); },
   import() {
     const inp = Object.assign(document.createElement('input'), { type: 'file', accept: '.json,application/json' });
     inp.onchange = async () => {
