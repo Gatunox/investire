@@ -429,3 +429,50 @@ test('ventas de algo que ya se tenía: entra la tenencia previa y el estado de c
   undoImport(s, b.id);
   assert.deepEqual(data(s), data(empty));
 });
+
+const letra = (sub = 'AMORT') => {
+  const s = setup(), K = 'LETRA:S12S5';
+  s.instruments[K] = { key: K, type: 'LETRA', symbol: 'S12S5', basis: 100 };
+  const parsed = { names: {}, balances: [], items: [
+    { n: 0, op: 'INC', sub, date: '2025-09-12', sym: 'S12S5', ccy: 'ARS', desc: 'Renta y amortización / S12S5', cash: 1500 },
+    { n: 1, op: 'BUY', date: '2025-08-01', sym: 'S12S5', qty: 1000, unit: 1.4, fee: 0, ccy: 'ARS', desc: 'COMPRA S12S5', cash: -1400 }] };
+  return { s, K, parsed, pos: () => runLedger(s).positions.get(`p|${K}`) };
+};
+const st0 = { positions: [], cash: {} };
+
+test('la amortización de una letra es su vencimiento: se cobra y se da de baja', () => {
+  const { s, parsed, pos } = letra();
+  applyMoves(s, 'p', parsed, all(planMoves(s, 'p', parsed)), { fxOf });
+  assert.equal(pos().qty, 0);
+  close(pos().realized.ARS, 100);
+  close(cashBalance(s, s.cash.find((c) => c.ccy === 'ARS')), 100);
+  assert.ok(planMoves(s, 'p', parsed).items.every((x) => x.status === 'same'));
+});
+
+test('estado de cuenta: da de baja lo que ya no figura, sin mover el efectivo', () => {
+  const { s, K, parsed, pos } = letra();
+  applyMoves(s, 'p', parsed, all(planMoves(s, 'p', parsed)).filter(({ item }) => item.op === 'BUY'), { fxOf });
+  const cash = () => cashBalance(s, s.cash.find((c) => c.ccy === 'ARS'));
+  // sin registro de cómo salió: al costo, sin resultado en ninguna moneda
+  const before = structuredClone(s), c0 = cash();
+  const [g] = planStatement(s, 'p', st0, '2026-12-31').appOnly;
+  assert.deepEqual([g.key, g.paid], [K, false]);
+  const b = applyStatement(s, 'p', st0, [], [], { date: '2026-12-31', fxOf, gone: [g] });
+  assert.equal(pos().qty, 0);
+  for (const c of ['ARS', 'MEP', 'CCL']) close(pos().realized[c], 0);
+  assert.equal(cash(), c0);
+  undoImport(s, b.id);
+  assert.deepEqual(data(s), data(before));
+  // importada antes de este arreglo: el cobro está, los títulos también
+  s.txs.push({ id: 'am', pid: 'p', key: K, kind: 'INCOME', sub: 'AMORT', date: '2025-09-12', amount: 1500, qty: 0, price: 0, fee: 0, ccy: 'ARS', fx: fxOf('2025-09-12'), cashId: s.cash.find((c) => c.ccy === 'ARS').id });
+  assert.equal(planMoves(s, 'p', parsed).items[0].status, 'same');
+  const [p] = planStatement(s, 'p', st0, '2026-12-31').appOnly;
+  assert.equal(p.paid, true);
+  const c1 = cash();
+  applyStatement(s, 'p', st0, [], [], { date: '2026-12-31', fxOf, gone: [p] });
+  assert.equal(pos().qty, 0);
+  close(pos().realized.ARS, 100);
+  assert.equal(cash(), c1);
+  assert.equal(s.txs.at(-1).date, '2025-09-12');
+  assert.equal(planStatement(s, 'p', st0, '2026-12-31').appOnly.length, 0);
+});

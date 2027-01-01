@@ -250,15 +250,17 @@ export function importForm() {
   const cost = (r) => { const v = ui.cost[r.n] ?? r.avg; return v > 0 ? v : 0; };
   const adds = (r) => r.status === 'new' || r.status === 'short';
   const stOn = (id, status) => (status === 'new' || status === 'short' ? !ui.off.has(id) : status === 'diff' && ui.on.has(id));
+  // lo que ya se cobró viene marcado; el resto lo decide el usuario
+  const goneOn = (p) => p.qty > 0 && (p.paid ? !ui.off.has('g' + p.key) : ui.on.has('g' + p.key));
   function drawStatement() {
     plan = planStatement(app.state, pid(), parsed, ui.date, ui.types);
     const mark = (id, status) => (status === 'same' ? '✓' : status === 'type' ? '' : `<input type="checkbox" data-pick="${id}" ${stOn(id, status) ? 'checked' : ''} aria-label="Importar">`);
     const type = plan.rows.filter((r) => r.status === 'type' || ui.types[r.sym]);
     const diff = plan.rows.filter((r) => r.status === 'diff');
-    const n = plan.rows.filter((r) => adds(r) && stOn('p' + r.n, r.status)).length + plan.cash.filter((c) => stOn('c' + c.ccy, c.status)).length;
+    const n = plan.rows.filter((r) => adds(r) && stOn('p' + r.n, r.status)).length + plan.cash.filter((c) => stOn('c' + c.ccy, c.status)).length + plan.appOnly.filter(goneOn).length;
     box.innerHTML = `<p class="imp-sum"><b>Estado de cuenta de ${parsed.broker}</b></p>
       <div class="form"><label class="f">Fecha del informe<input type="date" name="stdate" value="${ui.date}">${parsed.date ? '' : '<span class="hint warn">No la encontré en el archivo: revisala</span>'}</label>
-      <p class="small muted s3">${parsed.broker === 'Balanz' ? 'Carga las tenencias a esa fecha, con tu precio promedio de compra. El archivo no trae el efectivo ni las cauciones: cargá el saldo de cada cuenta en Efectivo. Los fondos entran como "Otro", con precio manual.' : 'Carga las tenencias y los saldos a esa fecha. El informe no dice a cuánto compraste: completá tu precio promedio de compra acá o después en Posiciones, o importá luego los movimientos desde tu primera compra y se calcula solo. Mientras esté en blanco no se calcula la ganancia de ese activo.'}</p></div>
+      <p class="small muted s3">${parsed.broker === 'Balanz' ? 'Carga las tenencias a esa fecha, con tu precio promedio de compra. El archivo no trae el efectivo ni las cauciones: cargá el saldo de cada cuenta en Efectivo. Los fondos entran como "Otro", con precio manual.' : 'Carga las tenencias y los saldos a esa fecha. El informe no dice a cuánto compraste: podés completar tu precio promedio de compra acá o después en Posiciones. Se puede importar con el precio en blanco; mientras tanto no se calcula la ganancia de ese activo.'}</p></div>
       ${typePickers(type.map((r) => [r.sym, r.name]))}
       <h3>Tenencias</h3>
       <div class="tbl-wrap"><table><thead><tr><th></th><th>Activo</th><th class="n">Según ${parsed.broker}</th><th class="n">En la app</th><th class="n">Precio del informe</th><th class="n">Precio promedio de compra</th></tr></thead><tbody>
@@ -268,7 +270,9 @@ export function importForm() {
         <td class="n">${adds(r) ? `<input class="n" data-cost="${r.n}" inputmode="decimal" placeholder="en blanco" value="${cost(r) ? esc(String(cost(r)).replace('.', ',')) : ''}" aria-label="Precio de compra">` : ''}</td></tr>`).join('')}</tbody></table></div>
       ${plan.rows.some((r) => r.status === 'short') ? '<p class="note">Donde dice "se suman", tus movimientos no explican toda la tenencia: lo que falta entra como carga inicial anterior al primero de ellos. Escribí tu precio promedio de compra para <b>toda</b> la tenencia actual, o dejalo en blanco y completalo en Posiciones.</p>' : ''}
       ${diff.length ? `<p class="note w">Las marcadas con ≠ ya están en la cartera con otra cantidad y no se tocan: falta o sobra alguna operación.</p>` : ''}
-      ${fold('Están en la app y no en el informe', plan.appOnly.length, `<ul class="list-plain">${plan.appOnly.map((p) => `<li><b>${esc(label(app.state.instruments[p.key]))}</b> ${qty(p.qty)}</li>`).join('')}</ul>`)}
+      ${plan.appOnly.length ? `<h3>Están en la app y no en el informe</h3>
+      <p class="small muted">Ya no las tenés según ${parsed.broker}. Las marcadas se dan de baja sin mover el efectivo. Si la app no registra cómo salieron, la baja va al costo, sin ganancia ni pérdida.</p>
+      <ul class="list-plain">${plan.appOnly.map((p) => `<li><label class="chk">${p.qty > 0 ? `<input type="checkbox" data-pick="g${esc(p.key)}" ${goneOn(p) ? 'checked' : ''}> ` : ''}<b>${esc(label(app.state.instruments[p.key]))}</b> ${qty(p.qty)} <span class="small muted">${p.paid ? 'vencida o amortizada: el cobro ya está en la app' : 'sin venta ni vencimiento en la app'}</span></label></li>`).join('')}</ul>` : ''}
       ${plan.cash.length ? `<h3>Efectivo</h3>
       <div class="tbl-wrap"><table><thead><tr><th></th><th>Cuenta</th><th class="n">Según ${parsed.broker}</th><th class="n">En la app</th></tr></thead><tbody>
       ${plan.cash.map((c) => `<tr><td>${mark('c' + c.ccy, c.status)}</td><td>${CCY_LABEL[c.ccy]}</td><td class="n">${money(c.amount, c.ccy, 2)}</td><td class="n">${c.status === 'diff' ? `<b class="warn">${money(c.now, c.ccy, 2)}</b>` : money(c.now, c.ccy, 2)}</td></tr>`).join('')}</tbody></table></div>` : ''}
@@ -281,8 +285,13 @@ export function importForm() {
     if (missing) throw new Error(`Elegí el tipo de activo de ${missing.sym}`);
     const rows = plan.rows.filter((r) => adds(r) && stOn('p' + r.n, r.status)).map((r) => ({ ...r, cost: cost(r) }));
     const ccys = plan.cash.filter((c) => stOn('c' + c.ccy, c.status)).map((c) => c.ccy);
-    if (!rows.length && !ccys.length) return null;
-    return applyStatement(app.state, pid(), parsed, rows, ccys, { date: ui.date, file, fxOf });
+    const gone = plan.appOnly.filter(goneOn);
+    if (!rows.length && !ccys.length && !gone.length) {
+      const diff = plan.rows.filter((r) => r.status === 'diff').map((r) => r.inst.symbol);
+      if (plan.rows.some(adds) || plan.appOnly.length || plan.cash.some((c) => c.status !== 'same')) return null;
+      throw new Error(diff.length ? `No hay nada para sumar: ${diff.slice(0, 5).join(', ')}${diff.length > 5 ? ` y ${diff.length - 5} más` : ''} ya está${diff.length > 1 ? 'n' : ''} en la app con otra cantidad` : 'No hay nada para importar: todo coincide con el informe');
+    }
+    return applyStatement(app.state, pid(), parsed, rows, ccys, { date: ui.date, file, fxOf, gone });
   }
 
   // ── pantalla inicial ──

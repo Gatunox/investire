@@ -104,6 +104,8 @@ export function clearThemeOverride() { themeOverride = null; }
 export function toast(msg, ms = 2600) {
   const t = document.getElementById('toast');
   t.textContent = msg;
+  // como popover queda por encima de un <dialog> abierto; se reabre para quedar arriba del último
+  if (t.showPopover) { if (t.matches(':popover-open')) t.hidePopover(); t.showPopover(); }
   t.classList.add('on');
   clearTimeout(toast._t);
   toast._t = setTimeout(() => t.classList.remove('on'), ms);

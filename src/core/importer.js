@@ -72,6 +72,8 @@ export function planMoves(state, pid, parsed, types = {}) {
     ...state.cashMoves.filter((m) => accs.has(m.cashId)).map((m) => ({ list: 'cashMoves', ref: m, ccy: accs.get(m.cashId).ccy, date: m.date, cash: (m.kind === 'OUT' ? -1 : 1) * m.amount })),
   ];
   const items = parsed.items.map((x) => (x.sym ? { ...x, inst: resolveSym(state, pid, x.sym, { type: types[x.sym], hint: x.hint, name: parsed.names[x.sym] }) } : { ...x }))
+    // una letra paga todo junto al vencer: su amortización la cierra
+    .map((x) => (x.op === 'INC' && x.sub === 'AMORT' && x.inst.type === 'LETRA' ? { ...x, op: 'MAT' } : x))
     .map((x) => complete(state, pid, parsed, x));
   const sameQty = (a, b) => Math.abs(a - b) < (parsed.decimals ? 10 ** -parsed.decimals : EPS);
 
@@ -85,7 +87,7 @@ export function planMoves(state, pid, parsed, types = {}) {
     if (p.list !== 'txs') return false;
     if (x.op === 'CAUC') return p.type === 'CAUCION' && t.kind === 'BUY' && Math.abs(t.qty - x.qty) < 0.005;
     if (!sameSym(p.sym, x.sym)) return false;
-    if (x.op === 'MAT') return t.kind === 'SELL' || (t.kind === 'INCOME' && t.sub === 'MATURITY');
+    if (x.op === 'MAT') return t.kind === 'SELL' || (t.kind === 'INCOME' && ['MATURITY', 'AMORT'].includes(t.sub));
     if (x.op === 'INC') return t.kind === 'INCOME' && (t.sub === 'FEE') === (x.sub === 'FEE') && (p.ccy === x.ccy || Math.abs(p.cash - x.cash) < 0.005);
     return t.kind === x.op && (sameQty(t.qty, x.qty) || p.date === x.date);
   };
@@ -395,12 +397,15 @@ export function planStatement(state, pid, parsed, date, types = {}) {
     const empty = !acc || (!Number(acc.amount) && !state.cashMoves.some((m) => m.cashId === acc.id) && !state.txs.some((t) => t.cashId === acc.id));
     return { ccy, amount: parsed.cash[ccy], now, status: Math.abs(now - parsed.cash[ccy]) < 0.005 ? 'same' : empty ? 'new' : 'diff' };
   });
-  const appOnly = [...positions.values()].filter((p) => Math.abs(p.qty) > EPS && !seen.has(p.key) && AR_TYPES.includes(state.instruments[p.key].type));
+  // paid: el capital ya se cobró, así que no quedan títulos aunque la app los siga mostrando
+  const appOnly = [...positions.values()].filter((p) => Math.abs(p.qty) > EPS && !seen.has(p.key) && AR_TYPES.includes(state.instruments[p.key].type))
+    .map((p) => ({ ...p, paid: state.txs.some((t) => t.pid === pid && t.key === p.key && t.kind === 'INCOME' && t.sub === 'AMORT' && t.date <= date) }));
   return { rows, cash, appOnly };
 }
 
 // rows: filas de planStatement (con `cost` si se sabe el precio promedio de toda la tenencia; si no, queda en blanco); ccys: saldos a cargar
-export function applyStatement(state, pid, parsed, rows, ccys, { date, file = '', fxOf = () => null } = {}) {
+// gone: posiciones (de appOnly) que ya no figuran en el informe y se dan de baja.
+export function applyStatement(state, pid, parsed, rows, ccys, { date, file = '', fxOf = () => null, gone = [] } = {}) {
   const pf = state.portfolios.find((p) => p.id === pid);
   const fresh = !state.txs.some((t) => t.pid === pid);
   const b = newBatch(state, pid, file, 'statement');
@@ -423,6 +428,18 @@ export function applyStatement(state, pid, parsed, rows, ccys, { date, file = ''
     }
     b.n++;
     seedPrice(state, inst, r.price, r.ccy);
+  }
+  // sale sin mover el efectivo: el saldo lo da el informe. Con el capital ya cobrado, la ganancia es lo cobrado menos
+  // el costo; si no se sabe cómo salió, va al costo (con el TC que lo deja en cero en todas las monedas)
+  for (const p of gone) {
+    const txs = sortTxs(state.txs.filter((t) => t.pid === pid && t.key === p.key && t.date <= date));
+    const { ccy } = txs.findLast((t) => t.kind === 'BUY'), id = uid(), k = p.basis;
+    const atCost = !p.paid && !p.noCost.length && k.ARS > 0 && k.MEP > 0 && k.CCL > 0;
+    const day = p.paid ? txs.at(-1).date : date;
+    state.txs.push({ id, pid, kind: 'SELL', key: p.key, date: day, qty: p.qty, price: atCost ? k[ccy] / p.qty / unitFactor(state.instruments[p.key]) : 0, fee: 0, ccy,
+      fx: atCost ? { mep: k.ARS / k.MEP, ccl: k.ARS / k.CCL } : fxOf(day), note: 'Baja: no figura en el estado de cuenta' });
+    b.ids.push(id);
+    b.n++;
   }
   const targets = Object.fromEntries(ccys.map((k) => [k, parsed.cash[k]]));
   squareCash(state, b, targets, date);
