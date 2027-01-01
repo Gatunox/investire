@@ -335,3 +335,16 @@ test('estado de cuenta después de los movimientos: suma lo que falta antes de e
   s.txs.unshift({ ...t('i', 'BUY', '2026-09-01', 5, 1), initial: true });
   assert.equal(planStatement(s, 'p', st(), '2026-12-16').rows[0].status, 'diff');
 });
+
+test('PPI: las cuentas CV10000 y COM 7340 son USD MEP y sus pases se anulan', async () => {
+  const H = ['Fecha', 'Descripción', 'Cantidad', 'Precio', 'Importe', 'Saldo', 'Moneda'];
+  const canje = 'Movimiento Manual / Canje de monedas USD10000OP/USD BOL 868406';
+  const p = parsePPI(await readXlsx(xlsx({
+    'Dolar MEP': [H, ['07/05/2026', canje, 0, 0, 2.04, 12.04, 'Dolar MEP']],
+    'DolarCV10000-Op.': [H, ['07/05/2026', canje, 0, 0, -2.04, 0, 'DolarCV10000-Op.'], ['30/04/2026', 'Renta / AO28', 0, 0, 2.04, 2.04, 'DolarCV10000-Op.']],
+    'Dolar MEP - COM 7340': [H, ['02/03/2026', 'Ingreso de Fondos', 0, 0, 5, 5, 'Dolar MEP - COM 7340']],
+  })));
+  assert.equal(p.internal, 2);
+  assert.deepEqual(p.items.map((x) => [x.ccy, x.op, x.sub, x.sym]), [['MEP', 'INC', 'COUPON', 'AO28'], ['MEP', 'CASH', 'DEPOSIT', undefined]]);
+  assert.deepEqual(reportedBalances(p, '2026-12-31'), { MEP: 17.04 });
+});

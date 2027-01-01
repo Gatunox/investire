@@ -21,11 +21,11 @@ export function cellDate(x) {
   return s.match(/^\d{4}-\d{2}-\d{2}/)?.[0] || null;
 }
 
-// "Dolar MEP" / "U$D 10000 MEP" → MEP; las dos cuentas CV7000 (operables y Caja de Valores) son dólar cable → CCL
+// "Dolar MEP", "Dolar MEP - COM 7340", "DolarCV10000-Op." / "U$D 10000 MEP" → MEP; las dos cuentas CV7000 (operables y Caja de Valores) son dólar cable → CCL
 function ccyOf(name) {
   const n = norm(name);
   if (/PESO/.test(n)) return 'ARS';
-  if (/MEP/.test(n)) return 'MEP';
+  if (/MEP|10000/.test(n)) return 'MEP';
   return /7000|CCL|CABLE/.test(n) ? 'CCL' : null;
 }
 
@@ -126,7 +126,8 @@ function pairCauciones(items) {
   return items.filter((x) => !used.has(x)).map((x) => (x.op === 'OPEN' || x.op === 'CLOSE' ? { ...x, op: 'CASH' } : x));
 }
 
-// Pases entre las dos cuentas CV7000: en la app es una sola cuenta CCL, así que se anulan
+// Pases entre cuentas del broker de la misma moneda (las CV7000, o la CV10000 y la MEP): en la app son
+// una sola cuenta, así que se anulan
 function dropInternal(items) {
   const gone = new Set();
   for (const a of items) {
