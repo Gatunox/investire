@@ -7,7 +7,7 @@ import { AR_TYPES, planMoves, historyGaps, planCosts, applyCosts, planStatement,
 import { market, loadArLists, ensureFxHistory } from '../core/quotes.js';
 import { kindLabel, runLedger } from '../core/ledger.js';
 import { qty, money, esc, parse, date } from './fmt.js';
-import { label, origin } from './views.js';
+import { label, origin, nativeCcy } from './views.js';
 import { openModal, confirmDialog, fxFor, defaultPid, opt, pfOptions } from './forms.js';
 import { app, toast, refreshQuotes } from '../main.js';
 
@@ -133,7 +133,7 @@ export function importForm() {
     addOpenings(s, { pid: pid(), ids: [], replaced: [] }, short.filter((o) => !o.loaded), { fxOf });
     const { positions } = runLedger(s, { pids: new Set([pid()]) });
     const asks = s.txs.filter((t) => t.auto && positions.get(`${pid()}|${t.key}`)?.noCost.includes(t.id))
-      .map((t) => ({ id: t.key, key: t.key, inst: s.instruments[t.key], ccy: t.ccy, qty: positions.get(`${pid()}|${t.key}`).qty, open: t.qty, status: 'ask', price: ui.given[t.key] }));
+      .map((t) => ({ id: t.key, key: t.key, inst: s.instruments[t.key], ccy: nativeCcy(s.instruments[t.key], s.portfolios.find((p) => p.id === pid()), s.quotes.prices[t.key]), qty: positions.get(`${pid()}|${t.key}`).qty, open: t.qty, status: 'ask', price: ui.given[t.key] }));
     return {
       n: list.length, to, rep, asks, short, bal,
       // vencimientos sin la tenencia cargada: entran sólo como efectivo
@@ -158,7 +158,7 @@ export function importForm() {
     for (const r of asked) {
       const t = app.state.txs.find((x) => x.auto && x.pid === b.pid && x.key === r.key);
       if (!b.ids.includes(t.id) && !b.replaced.some((x) => x.rec.id === t.id)) b.replaced.push({ list: 'txs', rec: { ...t } });
-      setAverage(app.state, t, r.price);
+      setAverage(app.state, t, r.price, r.ccy);
     }
     if (ui.square) squareCash(app.state, b, sim.rep, sim.to);
     return b;

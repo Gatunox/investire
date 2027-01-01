@@ -487,9 +487,12 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('focusout', (e) => {
   if (app.rendering || !e.target.matches?.('input.cost-in')) return;
   const v = parse(e.target.value), t = app.state.txs.find((x) => x.id === e.target.dataset.id);
-  if (!t || !(v > 0) || e.target.value === e.target.defaultValue) return;
+  if (!t || e.target.value === e.target.defaultValue) return;
+  if (!(v > 0)) { if (e.target.value.trim()) toast('No entiendo ese precio: escribilo así, 32.389,66', 5000); return; }
   // v es el promedio de toda la tenencia: la carga inicial lleva el que lo hace dar, con lo comprado después
-  if (!setAverage(app.state, t, v)) { toast('Con ese promedio no cierran las otras compras cargadas: revisalo o editá la carga inicial en Operaciones', 5000); return; }
+  if (!setAverage(app.state, t, v, e.target.dataset.ccy)) { toast('Con ese promedio no cierran las otras compras cargadas: revisalo o editá la carga inicial en Operaciones', 5000); return; }
+  const now = Number(e.target.dataset.now);
+  if (now && (v > now * 20 || v < now / 20)) toast(`Guardado, pero revisalo: es muy distinto del precio actual (${money(now, e.target.dataset.ccy)})`, 7000);
   setTimeout(() => app.commit()); // después de que el foco llegó a la casilla siguiente
 });
 

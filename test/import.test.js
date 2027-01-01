@@ -501,3 +501,16 @@ test('si faltan compras en el archivo el promedio se pregunta, aunque lo previo 
   s.txs.push({ id: 'v', pid: 'p', key: K, kind: 'SELL', date: '2026-12-02', qty: 1000, price: 1, fee: 0, ccy: 'ARS', fx: null });
   assert.deepEqual(pos().noCost, []);
 });
+
+test('el promedio se pregunta en la moneda de la posición aunque la primera operación haya sido en dólares', () => {
+  const s = setup(), K = 'CEDEAR:NVDA', fx = { mep: 1500, ccl: 1550 };
+  s.instruments[K] = { key: K, type: 'CEDEAR', symbol: 'NVDA', basis: 1 };
+  s.txs.push({ id: '1', pid: 'p', key: K, kind: 'SELL', date: '2024-10-24', qty: 624, price: 15, fee: 0, ccy: 'MEP', fx },
+    { id: '2', pid: 'p', key: K, kind: 'BUY', date: '2025-10-24', qty: 980, price: 32705, fee: 0, ccy: 'ARS', fx });
+  addOpenings(s, { pid: 'p', ids: [], replaced: [] }, oversold(s, 'p', [K]), { fxOf: () => fx });
+  const t = s.txs.find((x) => x.auto), avg = () => runLedger(s).positions.get(`p|${K}`).basis.ARS / 980;
+  assert.equal(t.ccy, 'MEP');
+  setAverage(s, t, 32389.66); // así quedaba mal: se corrige volviendo a escribirlo
+  setAverage(s, t, 32389.66, 'ARS');
+  close(avg(), 32389.66);
+});

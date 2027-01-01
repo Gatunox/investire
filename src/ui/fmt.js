@@ -64,10 +64,14 @@ export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-// número desde un input (acepta coma decimal)
+// número desde un input (acepta coma decimal). Con los dos separadores o varios puntos, el último es el
+// decimal: 32.389,66 · 32,389.66 · 32.389.66; salvo 1.234.567, que son miles
 export function parse(v) {
   if (v == null || v === '') return NaN;
   let s = String(v).trim().replace(/\s/g, '');
-  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  const dot = s.lastIndexOf('.'), comma = s.lastIndexOf(',');
+  if (comma >= 0 && dot > comma) s = s.replace(/,/g, '');
+  else if (comma >= 0) s = s.replace(/\./g, '').replace(',', '.');
+  else if (s.indexOf('.') !== dot) s = s.slice(0, dot).replace(/\./g, '') + (s.length - dot === 4 ? '' : '.') + s.slice(dot + 1);
   return Number(s);
 }

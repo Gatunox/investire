@@ -377,7 +377,9 @@ export function openingPrice(state, tx, avg, to = null) {
 
 // Guarda en una carga inicial sin precio el promedio de toda la tenencia que escribió el usuario.
 // Si ya se vendió todo lo de esa carga, su precio no cambia el promedio de hoy: queda como avg.
-export function setAverage(state, tx, avg) {
+// La moneda de una carga auto es la de la primera operación, que puede no ser en la que se escribe el promedio.
+export function setAverage(state, tx, avg, ccy = tx.ccy) {
+  if (tx.auto) tx.ccy = ccy;
   const { avg: _, ...clean } = tx;
   const price = openingPrice(state, clean, avg);
   if (price) { delete tx.avg; tx.price = price; return true; }

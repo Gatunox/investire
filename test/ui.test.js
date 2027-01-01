@@ -454,3 +454,12 @@ test('importar movimientos completa el precio de compra de la carga inicial', as
   assert.equal(of('KO').price, null);
   assert.equal($('#cost-iniKO').placeholder, 'falta');
 });
+
+test('números escritos con cualquier separador', async () => {
+  const { parse } = await import('../src/ui/fmt.js');
+  for (const v of ['32.389,66', '32.389.66', '32389.66', '32389,66', '32,389.66']) assert.equal(parse(v), 32389.66, v);
+  assert.equal(parse('1.234.567'), 1234567);
+  assert.equal(parse('1.234.567,5'), 1234567.5);
+  assert.equal(parse('0.125'), 0.125);
+  assert.ok(Number.isNaN(parse('')));
+});
