@@ -402,3 +402,44 @@ test('sin precio de compra: Posiciones muestra la casilla en blanco y al complet
   assert.equal($('#modal').open, false, toastText());
   assert.equal(app.state.txs.find((x) => x.id === t.id).price, null);
 });
+
+test('importar movimientos completa el precio de compra de la carga inicial', async () => {
+  const { xlsx, MOVES } = await import('./ppi-fixture.js');
+  const s = app.state, pid = s.portfolios[0].id;
+  const add = (symbol, qty) => {
+    const key = `CEDEAR:${symbol}`;
+    s.instruments[key] ||= { key, type: 'CEDEAR', symbol, basis: 1 };
+    s.txs = s.txs.filter((t) => t.key !== key || t.pid !== pid);
+    s.txs.push({ id: 'ini' + symbol, pid, key, kind: 'BUY', initial: true, date: '2026-12-30', qty, price: null, fee: 0, ccy: 'ARS', fx: null, note: '' });
+  };
+  add('GOOGL', 28);
+  add('NVDA', 10);
+  s.selection = [];
+  app.commit();
+  await tab('posiciones');
+  await click('[data-act="broker-import"]');
+  fill('pid', pid);
+  const inp = $('#modal [name="file"]');
+  Object.defineProperty(inp, 'files', { value: [{ name: 'ppi.xlsx', arrayBuffer: async () => xlsx(MOVES) }], configurable: true });
+  inp.dispatchEvent(new Event('change', { bubbles: true }));
+  await tick(50);
+  const body = () => $('#imp').textContent.replace(/\s+/g, ' ');
+  assert.match(body(), /Precio promedio de compra 1 de 2/);
+  assert.match(body(), /El archivo no tiene sus compras/);
+  const open = $('#imp [data-opening="iniNVDA"]');
+  open.value = '9.000,5';
+  open.dispatchEvent(new Event('change', { bubbles: true }));
+  await tick(20);
+  assert.match(body(), /Precio promedio de compra 2 de 2/);
+  // sólo los precios: se desmarca todo lo demás
+  for (const n of $$('#imp [data-pick]:checked').map((x) => x.dataset.pick)) { const el = $(`#imp [data-pick="${n}"]`); el.checked = false; el.dispatchEvent(new Event('change', { bubbles: true })); }
+  for (const t of $$('#imp [data-type]').map((x) => x.dataset.type)) { const el = $(`#imp [data-type="${t}"]`); el.value = 'CEDEAR'; el.dispatchEvent(new Event('change', { bubbles: true })); }
+  for (const n of $$('#imp [data-pick]:checked').map((x) => x.dataset.pick)) { const el = $(`#imp [data-pick="${n}"]`); el.checked = false; el.dispatchEvent(new Event('change', { bubbles: true })); }
+  assert.equal($('#modal [type="submit"]').textContent, 'Completar precios');
+  await submit();
+  assert.equal($('#modal').open, false, toastText());
+  assert.match(toastText(), /^2 precios de compra completados/);
+  const of = (sym) => app.state.txs.find((t) => t.id === 'ini' + sym);
+  assert.ok(Math.abs(of('GOOGL').price - 241423.98 / 28) < 0.001);
+  assert.equal(of('NVDA').price, 9000.5);
+});

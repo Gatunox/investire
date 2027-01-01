@@ -136,6 +136,55 @@ export function planMoves(state, pid, parsed, types = {}) {
   return { items, appOnly };
 }
 
+// ── precio promedio de las cargas iniciales que no lo tienen ──────────────
+// Las compras y ventas del archivo anteriores a la carga no suman cantidad, pero dicen cuánto se pagó.
+// open = lo que ya había antes del archivo: tenencia − compras + ventas.
+//   full      open = 0: están todas las compras, el promedio es exacto
+//   partial   falta el costo de `open` unidades; con opening[id] (su precio) se completa (mixed)
+//   mismatch  las operaciones no cierran con la tenencia (títulos transferidos, cambio de ratio…)
+//   nofx      se pagó en otra moneda y no hay tipo de cambio de esa fecha
+export function planCosts(state, pid, parsed, items, { fxOf = () => null, opening = {} } = {}) {
+  const from = items.map((x) => x.date).sort()[0];
+  const eps = parsed.decimals ? 10 ** -parsed.decimals : EPS;
+  return state.txs.filter((t) => t.pid === pid && t.initial && t.price === null && from <= t.date).map((t) => {
+    const inst = state.instruments[t.key], uf = unitFactor(inst);
+    const mine = items.filter((x) => x.status === 'before' && ((x.by === t && x.op !== 'MAT')
+      || (x.op === 'INC' && x.sub === 'AMORT' && x.date <= t.date && x.inst.key === t.key)));
+    const trades = mine.filter((x) => x.op !== 'INC');
+    const open = t.qty - trades.reduce((a, x) => a + (x.op === 'BUY' ? x.qty : -x.qty), 0);
+    const row = { id: t.id, inst, ccy: t.ccy, qty: t.qty, open: Math.abs(open) < eps ? 0 : open, from };
+    if (open <= -eps) return { ...row, status: 'mismatch' };
+    const paid = opening[t.id];
+    if (row.open && !(paid > 0)) return { ...row, status: 'partial' };
+    const rank = { BUY: 0, INC: 1, SELL: 2 };
+    const base = (x) => ({ pid, key: t.key, date: x.date, ccy: x.ccy, fx: fxOf(x.date) });
+    const txs = [...mine].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : rank[a.op] - rank[b.op]))
+      .map((x) => (x.op === 'INC' ? { ...base(x), kind: 'INCOME', sub: 'AMORT', amount: Math.abs(x.cash) } : { ...base(x), kind: x.op, qty: x.qty, price: x.unit / uf, fee: x.fee }));
+    if (row.open) txs.unshift({ ...base({ date: from, ccy: t.ccy }), kind: 'BUY', qty: row.open, price: paid, fee: 0 });
+    let held = 0;
+    for (const x of txs) {
+      if (x.qty) held += x.kind === 'BUY' ? x.qty : -x.qty;
+      if (held < -eps) return { ...row, status: 'mismatch' };
+    }
+    const { basis, qty } = runLedger({ instruments: { [t.key]: inst }, txs }).positions.get(`${pid}|${t.key}`);
+    const price = basis[t.ccy] / qty / uf;
+    if (!(price > 0)) return { ...row, status: Number.isFinite(price) ? 'mismatch' : 'nofx' };
+    // el TC que reproduce el costo en las tres monedas, cada compra con el de su día
+    const fx = basis.MEP > 0 && basis.CCL > 0 && basis.ARS > 0 ? { mep: basis.ARS / basis.MEP, ccl: basis.ARS / basis.CCL } : t.fx;
+    return { ...row, status: row.open ? 'mixed' : 'full', price, fx };
+  });
+}
+
+export function applyCosts(state, b, rows) {
+  b.costs = [];
+  for (const r of rows) {
+    const t = state.txs.find((x) => x.id === r.id);
+    if (!(r.price > 0) || t?.price !== null) continue;
+    b.costs.push({ id: t.id, fx: t.fx, set: r.price });
+    Object.assign(t, { price: r.price, fx: r.fx });
+  }
+}
+
 // Saldo que informa el broker a una fecha, por moneda (la CCL junta dos cuentas)
 export function reportedBalances(parsed, to) {
   const out = {};
@@ -337,6 +386,10 @@ export function undoImport(state, id) {
   for (const { list, rec } of b.replaced) {
     const i = state[list].findIndex((r) => r.id === rec.id);
     if (i >= 0) state[list][i] = rec;
+  }
+  for (const { id: tid, fx, set } of b.costs || []) {
+    const t = state.txs.find((x) => x.id === tid);
+    if (t?.price === set) Object.assign(t, { price: null, fx }); // si después se corrigió a mano, queda
   }
   for (const { id: cid, delta } of b.cash) {
     const c = state.cash.find((x) => x.id === cid);

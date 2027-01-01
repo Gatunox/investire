@@ -9,7 +9,7 @@ import { buildReport } from '../src/core/report.js';
 import { market, arBase, mergeArTwins } from '../src/core/quotes.js';
 import { readXlsx } from '../src/core/xlsx.js';
 import { parsePPI, cellNum, cellDate } from '../src/core/ppi.js';
-import { planMoves, applyMoves, planStatement, applyStatement, undoImport, reportedBalances, appBalance, squareCash, oversold, resolveSym, importedIds } from '../src/core/importer.js';
+import { planMoves, applyMoves, planStatement, applyStatement, undoImport, reportedBalances, appBalance, squareCash, oversold, resolveSym, importedIds, planCosts, applyCosts } from '../src/core/importer.js';
 
 const close = (a, b, eps = 0.005) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 const L = (list, ...syms) => syms.map((symbol) => [symbol, { symbol, list, c: 1 }]);
@@ -240,4 +240,52 @@ test('estado de cuenta sin precio de compra: queda en blanco y no inventa gananc
   t.price = 4000;
   close(pamp().pnl.ARS, 100 * 975);
   close(pamp().pos.realized.ARS, 64 * 1000);
+});
+
+// compras y ventas de un CEDEAR antes de una carga inicial de `held` unidades sin precio
+function costCase(held, trades, ccy = 'ARS') {
+  const s = setup();
+  s.instruments['CEDEAR:NVDA'] = { key: 'CEDEAR:NVDA', type: 'CEDEAR', symbol: 'NVDA', basis: 1 };
+  s.txs.push({ id: 'ini', pid: 'p', key: 'CEDEAR:NVDA', kind: 'BUY', initial: true, date: '2026-12-16', qty: held, price: null, fee: 0, ccy, fx: { mep: 1600, ccl: 1600 }, note: '' });
+  const parsed = { names: {}, balances: [], items: trades.map(([op, date, qty, unit, fee = 0], n) => ({ n, op, date, sym: 'NVDA', qty, unit, fee, ccy: 'ARS', desc: op, cash: op === 'BUY' ? -(qty * unit + fee) : qty * unit - fee })) };
+  return { s, parsed, plan: (o) => planCosts(s, 'p', parsed, planMoves(s, 'p', parsed).items, o) };
+}
+const fxOf = (d) => (d < '2026-07' ? { mep: 1000, ccl: 1250 } : { mep: 2000, ccl: 2000 });
+
+test('precio promedio: con todas las compras es exacto, también en dólares, y se deshace', () => {
+  const { s, parsed, plan } = costCase(100, [['BUY', '2026-03-01', 80, 1000, 800], ['SELL', '2026-08-01', 40, 3000], ['BUY', '2026-09-01', 60, 2000]]);
+  const [r] = plan({ fxOf });
+  assert.deepEqual([r.status, r.open], ['full', 0]);
+  close(r.price, (40 * 1010 + 60 * 2000) / 100); // la venta se lleva su parte al promedio
+  const before = structuredClone(s);
+  const b = applyMoves(s, 'p', parsed, []);
+  applyCosts(s, b, [r]);
+  const pos = runLedger(s).positions.get('p|CEDEAR:NVDA');
+  assert.equal(pos.qty, 100); // la cantidad no cambia
+  close(pos.basis.MEP, 40 * 1010 / 1000 + 60 * 2000 / 2000);
+  close(pos.basis.CCL, 40 * 1010 / 1250 + 60 * 2000 / 2000);
+  assert.equal(plan({ fxOf }).length, 0); // ya tiene precio: no se pisa
+  undoImport(s, b.id);
+  assert.deepEqual(data(s), data(before));
+});
+
+test('precio promedio: si faltan compras no se inventa, y con lo que se pagó por el resto se combina', () => {
+  const { plan } = costCase(100, [['BUY', '2026-10-01', 30, 2000]]);
+  const [r] = plan({ fxOf });
+  assert.deepEqual([r.status, r.open, r.price], ['partial', 70, undefined]);
+  const [m] = plan({ fxOf, opening: { ini: 1000 } });
+  assert.equal(m.status, 'mixed');
+  close(m.price, (70 * 1000 + 30 * 2000) / 100);
+});
+
+test('precio promedio: operaciones que no cierran, otra moneda sin TC y archivos posteriores', () => {
+  assert.equal(costCase(10, [['BUY', '2026-10-01', 30, 2000]]).plan({ fxOf })[0].status, 'mismatch');
+  assert.equal(costCase(10, [['SELL', '2026-09-01', 5, 2000], ['BUY', '2026-10-01', 15, 2000]]).plan({ fxOf })[0].status, 'mismatch');
+  const usd = costCase(30, [['BUY', '2026-10-01', 30, 2000]], 'MEP');
+  assert.equal(usd.plan()[0].status, 'nofx');
+  close(usd.plan({ fxOf })[0].price, 1);
+  assert.equal(costCase(30, [['BUY', '2026-12-20', 5, 2000]]).plan({ fxOf }).length, 0);
+  // sin TC pero en la misma moneda: el precio sale igual
+  const r = costCase(30, [['BUY', '2026-10-01', 30, 2000]]).plan()[0];
+  assert.deepEqual([r.price, r.fx.mep], [2000, 1600]);
 });
