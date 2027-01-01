@@ -401,11 +401,11 @@ function posCcySeg(all) {
 }
 
 // Carga inicial sin precio de compra: en la celda se escribe el promedio actual de toda la tenencia
-function costCell(s, x) {
+function costCell(s, x, own) {
   if (x.noCost.length > 1) return '<td class="n"><span class="badge warn" title="Hay más de una carga sin precio de compra: tocá la fila para editarlas">falta</span></td>';
-  const t = s.txs.find((y) => y.id === x.noCost[0]);
+  const t = own || s.txs.find((y) => y.id === x.noCost[0]);
   const per = TYPES[x.inst.type].basis === 100 ? ' c/100' : '';
-  return `<td class="n"><input id="cost-${t.id}" class="n cost-in" inputmode="decimal" data-act="pe-noop" data-id="${t.id}" placeholder="falta" title="Tu precio promedio de compra de toda la tenencia actual" aria-label="Precio promedio actual de ${esc(label(x.inst))}"><span class="sub">${CCY_LABEL[t.ccy]}${per}</span></td>`;
+  return `<td class="n"><input id="cost-${t.id}" class="n cost-in" inputmode="decimal" data-act="pe-noop" data-id="${t.id}" placeholder="falta" value="${own ? num(x.basis[t.ccy] / x.qty / unitFactor(x.inst), 2) : ''}" title="Tu precio promedio de compra de toda la tenencia actual" aria-label="Precio promedio actual de ${esc(label(x.inst))}"><span class="sub">${CCY_LABEL[t.ccy]}${per}</span></td>`;
 }
 
 function posTable(app, c, all) {
@@ -435,10 +435,12 @@ function posTable(app, c, all) {
   const row = (x) => {
     const nccy = nativeCcy(x.inst, x.pf, x.quote);
     const avg = x.qty ? x.basis[nccy] / x.qty / unitFactor(x.inst) : 0;
+    // el promedio que escribió el usuario queda editable
+    const own = x.pfs.length === 1 && !x.noCost.length && x.qty && s.txs.find((t) => t.avg && t.pid === x.pf?.id && t.key === x.inst.key);
     return `<tr class="click" data-act="inst-open" data-key="${esc(x.inst.key)}">
       <td class="sym-cell"><b>${esc(label(x.inst))}</b>${x.inst.name && x.inst.type !== 'GOLD' && !isDeposit(x.inst) ? `<span class="sub">${esc(x.inst.name)}</span>` : ''}${byAsset || combined ? `<span class="sub">${[...(byAsset ? [TYPES[x.inst.type].label] : []), ...(combined ? x.pfs.map((p) => p?.name) : [])].map(esc).join(' · ')}</span>` : ''}</td>
       ${qtyCell(x.inst, x.qty)}
-      ${col.avg && isDeposit(x.inst) ? '<td class="n faint">—</td>' : ''}${col.avg && x.noCost.length ? costCell(s, x) : col.avg && !isDeposit(x.inst) ? `<td class="n">${money(avg, nccy)}${TYPES[x.inst.type].basis === 100 ? ' c/100' : ''}</td>` : ''}
+      ${col.avg && isDeposit(x.inst) ? '<td class="n faint">—</td>' : ''}${col.avg && (x.noCost.length || own) ? costCell(s, x, own) : col.avg && !isDeposit(x.inst) ? `<td class="n">${money(avg, nccy)}${TYPES[x.inst.type].basis === 100 ? ' c/100' : ''}</td>` : ''}
       ${col.price ? priceCell(x.inst, x.quote, x.pf) : ''}
       ${col.value ? valueCell(x.value) : ''}
       ${col.pnl ? pnlCell(x.pnl, x.pct || {}) : ''}

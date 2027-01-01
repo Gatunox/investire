@@ -150,7 +150,7 @@ export function planCosts(state, pid, parsed, items, { fxOf = () => null, given 
   const from = items.map((x) => x.date).sort()[0];
   const eps = parsed.decimals ? 10 ** -parsed.decimals : EPS;
   const { positions } = runLedger(state, { pids: new Set([pid]) });
-  return state.txs.filter((t) => t.pid === pid && t.initial && t.price === null && from <= t.date).map((t) => {
+  return state.txs.filter((t) => t.pid === pid && t.initial && !t.auto && t.price === null && from <= t.date).map((t) => {
     const inst = state.instruments[t.key], uf = unitFactor(inst);
     const mine = items.filter((x) => x.status === 'before' && ((x.by === t && x.op !== 'MAT')
       || (x.op === 'INC' && x.sub === 'AMORT' && x.date <= t.date && x.inst.key === t.key)));
@@ -344,6 +344,7 @@ export function addOpenings(state, b, short, { fxOf = () => null } = {}) {
     if (i >= 0) {
       b.replaced.push({ list: 'txs', rec: state.txs[i] });
       state.txs[i] = { ...state.txs[i], qty: state.txs[i].qty + o.qty, price: null };
+      delete state.txs[i].avg;
       continue;
     }
     const first = sortTxs(state.txs.filter((t) => t.pid === b.pid && t.key === o.key))[0];
@@ -372,6 +373,18 @@ export function openingPrice(state, tx, avg, to = null) {
   const zero = at(0), c0 = zero.basis[tx.ccy];
   const p = (avg * zero.qty * unitFactor(inst) - c0) / (at(1).basis[tx.ccy] - c0);
   return p > 0 && Number.isFinite(p) ? p : 0;
+}
+
+// Guarda en una carga inicial sin precio el promedio de toda la tenencia que escribió el usuario.
+// Si ya se vendió todo lo de esa carga, su precio no cambia el promedio de hoy: queda como avg.
+export function setAverage(state, tx, avg) {
+  const { avg: _, ...clean } = tx;
+  const price = openingPrice(state, clean, avg);
+  if (price) { delete tx.avg; tx.price = price; return true; }
+  if (!tx.auto) return false;
+  tx.price = null;
+  tx.avg = { price: avg, date: state.txs.filter((t) => t.pid === tx.pid && t.key === tx.key).map((t) => t.date).sort().at(-1) };
+  return true;
 }
 
 // Compara tenencias y saldos con la cartera a esa fecha: new (no está), same, short (hay movimientos
@@ -419,6 +432,7 @@ export function applyStatement(state, pid, parsed, rows, ccys, { date, file = ''
     const i = state.txs.findIndex((t) => t.pid === pid && t.key === inst.key && t.auto);
     if (i >= 0) {
       const old = state.txs[i], more = { ...old, qty: old.qty + r.add, price: null };
+      delete more.avg;
       if (r.cost) more.price = openingPrice(state, more, r.cost, date) || null;
       b.replaced.push({ list: 'txs', rec: old });
       state.txs[i] = more;

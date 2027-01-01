@@ -553,6 +553,7 @@ function saveTx(f, existing, inst0) {
     if (kind === 'EXPIRE' && existing?.sub) tx.sub = existing.sub;
   }
   if (initial) { tx.initial = true; tx.fee = 0; }
+  if (initial && existing?.auto) { tx.auto = true; if (tx.price === null && existing.avg) tx.avg = existing.avg; }
   const cid = val(f, 'cashId');
   if (kind !== 'EXPIRE' && !initial && cid) tx.cashId = cid;
   // no se puede vender lo que no está en la cartera (las opciones sí se lanzan en descubierto)

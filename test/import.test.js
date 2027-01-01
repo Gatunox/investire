@@ -9,7 +9,7 @@ import { buildReport } from '../src/core/report.js';
 import { market, arBase, mergeArTwins } from '../src/core/quotes.js';
 import { readXlsx } from '../src/core/xlsx.js';
 import { parsePPI, cellNum, cellDate } from '../src/core/ppi.js';
-import { planMoves, applyMoves, planStatement, applyStatement, undoImport, reportedBalances, appBalance, squareCash, oversold, resolveSym, importedIds, planCosts, applyCosts, historyGaps, openingPrice, addOpenings } from '../src/core/importer.js';
+import { planMoves, applyMoves, planStatement, applyStatement, undoImport, reportedBalances, appBalance, squareCash, oversold, resolveSym, importedIds, planCosts, applyCosts, historyGaps, openingPrice, addOpenings, setAverage } from '../src/core/importer.js';
 
 const close = (a, b, eps = 0.005) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 const L = (list, ...syms) => syms.map((symbol) => [symbol, { symbol, list, c: 1 }]);
@@ -475,4 +475,29 @@ test('estado de cuenta: da de baja lo que ya no figura, sin mover el efectivo', 
   assert.equal(cash(), c1);
   assert.equal(s.txs.at(-1).date, '2025-09-12');
   assert.equal(planStatement(s, 'p', st0, '2026-12-31').appOnly.length, 0);
+});
+
+test('si faltan compras en el archivo el promedio se pregunta, aunque lo previo ya se haya vendido', () => {
+  const s = setup(), K = 'CEDEAR:NVDA';
+  s.instruments[K] = { key: K, type: 'CEDEAR', symbol: 'NVDA', basis: 1 };
+  const item = (n, op, date, qty, unit) => ({ n, op, date, sym: 'NVDA', qty, unit, fee: 0, ccy: 'ARS', desc: op, cash: (op === 'BUY' ? -1 : 1) * qty * unit });
+  const parsed = { names: {}, balances: [], items: [item(0, 'BUY', '2026-08-01', 980, 32705), item(1, 'SELL', '2026-02-01', 624, 20000)] };
+  const b = applyMoves(s, 'p', parsed, all(planMoves(s, 'p', parsed)), { fxOf });
+  addOpenings(s, b, oversold(s, 'p', [K]), { fxOf });
+  const pos = () => runLedger(s).positions.get(`p|${K}`), ini = s.txs.find((t) => t.auto);
+  assert.equal(pos().qty, 980);
+  assert.deepEqual(pos().noCost, [ini.id]);
+  assert.ok(setAverage(s, ini, 32389.66));
+  assert.deepEqual(pos().noCost, []);
+  close(pos().basis.ARS / 980, 32389.66);
+  close(pos().basis.MEP / 980, 32389.66 / 2000); // con el TC de la compra
+  // una compra posterior promedia sobre lo escrito; y se puede corregir
+  s.txs.push({ id: 'z', pid: 'p', key: K, kind: 'BUY', date: '2026-12-01', qty: 20, price: 40000, fee: 0, ccy: 'ARS', fx: fxOf('2026-12-01') });
+  close(pos().basis.ARS, 980 * 32389.66 + 20 * 40000, 0.05);
+  setAverage(s, ini, 30000);
+  close(pos().basis.ARS, 1000 * 30000, 0.05);
+  // vendido todo, no hay nada que preguntar
+  delete ini.avg;
+  s.txs.push({ id: 'v', pid: 'p', key: K, kind: 'SELL', date: '2026-12-02', qty: 1000, price: 1, fee: 0, ccy: 'ARS', fx: null });
+  assert.deepEqual(pos().noCost, []);
 });

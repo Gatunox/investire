@@ -8,7 +8,10 @@
 //   basis    = dinero neto puesto en la posición (negativo si se cobró prima)
 //   realized = -(costo retirado + flujo de cierre)
 //   unrealized = valor de mercado (con signo) - basis
-//   noCost   = cargas iniciales sin precio de compra (price null): mientras haya, no se informa ganancia
+//   noCost   = cargas iniciales sin precio de compra (price null): mientras haya, no se informa ganancia.
+//              Si la cargó la app porque al archivo le faltan compras (auto), el promedio se le pide al
+//              usuario aunque esas unidades ya se hayan vendido: la historia no está completa
+// El promedio que escribió el usuario (avg: { price, date } en esa carga) reemplaza al calculado a esa fecha.
 import { conv, add, sub, scale, neg, ZERO } from './fx.js';
 import { unitFactor, incomeAmount } from './model.js';
 
@@ -37,8 +40,10 @@ export function runLedger(state, opts = {}) {
   const { pids = null, to = null, fxFallback = null } = opts;
   const positions = new Map();
   const events = [];
+  const ask = new Map(); // pos.id -> carga auto sin precio ni promedio
+  const typed = state.txs.filter((t) => t.avg).map((t) => ({ ...t, kind: 'AVG', ...t.avg }));
 
-  for (const tx of sortTxs(state.txs)) {
+  for (const tx of sortTxs([...state.txs, ...typed])) {
     if (pids && !pids.has(tx.pid)) continue;
     if (to && tx.date > to) continue;
     const inst = state.instruments[tx.key];
@@ -62,6 +67,14 @@ export function runLedger(state, opts = {}) {
     }
 
     const uf = unitFactor(inst);
+    if (tx.kind === 'AVG') {
+      if (!(pos.qty > EPS)) continue;
+      const target = tx.price * pos.qty * uf, now = pos.basis[tx.ccy];
+      // conserva el TC de cada compra, si se conoce
+      pos.basis = !pos.noCost.length && now > 0 ? scale(pos.basis, target / now) : conv(target, tx.ccy, fx);
+      pos.noCost = [];
+      continue;
+    }
     let dq;
     let price = Number(tx.price) || 0;
     if (tx.kind === 'BUY') dq = Math.abs(tx.qty);
@@ -96,7 +109,10 @@ export function runLedger(state, opts = {}) {
       const share = Math.abs(rest) / Math.abs(dq);
       pos.basis = add(pos.basis, conv(rest * price * uf + fee * share, tx.ccy, fx));
       pos.qty += rest;
-      if (tx.price === null) pos.noCost.push(tx.id);
+      if (tx.price === null) {
+        pos.noCost.push(tx.id);
+        if (tx.auto && !tx.avg) ask.set(id, tx.id);
+      }
     }
 
     events.push({
@@ -106,6 +122,10 @@ export function runLedger(state, opts = {}) {
       realized,
       approxFx,
     });
+  }
+  for (const [id, txId] of ask) {
+    const pos = positions.get(id);
+    if (pos.qty > EPS && !pos.noCost.includes(txId)) pos.noCost.push(txId);
   }
   return { positions, events };
 }
