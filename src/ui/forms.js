@@ -186,7 +186,7 @@ export function txForm(existing, preset = {}) {
     <label class="f" data-show="CRYPTO">ID CoinGecko<input name="cg" value="${esc(inst0?.cgId || '')}" placeholder="automático"><span class="hint">sólo si no la encuentra</span></label>
     <label class="f" data-show="CEDEAR">Ratio CEDEAR<input class="n" name="ratio" value="${inst0?.ratio || ''}" inputmode="decimal" placeholder="auto"><span class="hint" id="ratiohint"></span></label>
 
-    <label class="f" data-show="!INCOME">Cantidad<input class="n" name="qty" value="${fmtIn(t.qty ?? preset.qty, 8)}" inputmode="decimal" required><span class="hint" id="qtyhint"></span></label>
+    <label class="f" data-show="!INCOME">Cantidad<input class="n" name="qty" value="${fmtIn(t.qty ?? preset.qty, 8)}" inputmode="decimal" required><span class="hint" id="qtyhint"></span><button type="button" id="sellall" hidden></button></label>
     <label class="f" data-show="!INCOME,!EXPIRE,!PF,!CAUCION">Precio<input class="n" name="price" value="${fmtIn(t.price ?? preset.price, 6)}" inputmode="decimal"><span class="hint" id="pricehint"></span></label>
     <label class="f" data-show="!INCOME,!EXPIRE,!PF,!CAUCION">o monto total<input class="n" name="gross" inputmode="decimal" placeholder="opcional"><span class="hint">cantidad × precio, sin comisión</span></label>
     <label class="f" data-show="INCOME">Concepto<select name="sub">${['DIV', 'INTEREST', 'COUPON', 'AMORT', 'FEE', 'OTHER'].map((k) => opt(k, FLOW_TYPES[k], t.sub || 'DIV')).join('')}</select></label>
@@ -351,9 +351,23 @@ function bindTxForm(f, existing, inst0, preset = {}) {
     }
   }
 
+  // lo que hay para vender en esa cartera y a esa fecha, sin contar la operación que se edita
+  function available() {
+    const type = curType(), sym = val(f, 'symbol').trim().toUpperCase();
+    if (val(f, 'kind') !== 'SELL' || isDeposit({ type })) return 0;
+    const key = inst0?.key || (sym && instrumentKey(type, TYPES[type].src === 'ar' ? arBase(sym) : sym));
+    const pid = val(f, 'pid');
+    return runLedger({ ...s, txs: s.txs.filter((x) => x.id !== existing?.id) }, { pids: new Set([pid]), to: val(f, 'date') || today() }).positions.get(`${pid}|${key}`)?.qty || 0;
+  }
+
   function calc() {
     const inst = tmpInst();
     const kind = val(f, 'kind');
+    const all = available();
+    const btn = $(f, '#sellall');
+    btn.hidden = !(all > 1e-9);
+    btn.textContent = `Vender todo: ${qty(all)}`;
+    btn.dataset.qty = fmtIn(all, 12);
     const ccy = val(f, 'ccy');
     const out = $(f, '#txcalc');
     if (kind === 'INCOME') {
@@ -456,6 +470,11 @@ function bindTxForm(f, existing, inst0, preset = {}) {
     if (n === 'date') onDate();
     if (n === 'g_unit' || n === 'g_fine') hints();
     calc();
+  });
+  $(f, '#sellall').addEventListener('click', (e) => {
+    const inp = $(f, '[name="qty"]');
+    inp.value = e.currentTarget.dataset.qty;
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
   });
   f.querySelectorAll('[data-unlock]').forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.unlock === 'fee') { feeMode = 'manual'; feeOptions(); $(f, '[name="fee"]').focus(); }

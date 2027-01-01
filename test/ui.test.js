@@ -105,6 +105,36 @@ test('no deja vender lo que no está en la cartera', async () => {
   $('#modal').close();
 });
 
+test('vender: "Vender todo" llena la cantidad con lo que hay en la cartera', async () => {
+  const ar = pf('Broker AR (ejemplo)');
+  const key = 'OTHER:FONDO X';
+  app.state.instruments[key] = { key, type: 'OTHER', symbol: 'FONDO X', name: '', basis: 1 };
+  const tx = (id, kind, date, qty) => app.state.txs.push({ id, pid: ar.id, key, kind, date, qty, price: 1, fee: 0, ccy: 'ARS', fx: null, note: '' });
+  tx('fx1', 'BUY', '2026-07-31', 1000.003206); tx('fx2', 'SELL', '2026-09-04', 1000);
+  app.commit();
+  await click('[data-act="tx-new"]');
+  const btn = () => $('#sellall');
+  fill('pid', ar.id);
+  fill('type', 'OTHER');
+  fill('symbol', 'FONDO X');
+  assert.equal(btn().hidden, true); // en una compra no hay qué llenar
+  fill('kind', 'SELL');
+  assert.match(btn().textContent, /^Vender todo: 0,003206$/);
+  fill('symbol', 'OTRO');
+  assert.equal(btn().hidden, true);
+  fill('symbol', 'FONDO X');
+  await click(btn());
+  assert.equal($('#modal [name="qty"]').value, '0,003206');
+  fill('price', '1');
+  await submit();
+  assert.equal($('#modal').open, false, toastText());
+  const { runLedger } = await import('../src/core/ledger.js');
+  assert.ok(Math.abs(runLedger(app.state).positions.get(`${ar.id}|${key}`).qty) < 1e-9);
+  app.state.txs = app.state.txs.filter((t) => t.key !== key);
+  delete app.state.instruments[key];
+  app.commit();
+});
+
 test('el "monto total" calcula el precio', async () => {
   await click('[data-act="tx-new"]');
   fill('type', 'CEDEAR');
