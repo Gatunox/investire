@@ -2,6 +2,7 @@
 import { CASH_CCYS, pfCcys, isDeposit, depositMaturity, cryptoClass, CASH_CONCEPTS, txCashAmount, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, GRAMS_PER_OZ, visiblePfs, lastActivity, today, unitFactor, incomeAmount, backupDue, daysBetween, BACKUP_DAYS, BACKUP_SNOOZE } from '../core/model.js';
 import { SOURCES, market } from '../core/quotes.js';
 import { kindLabel, sortTxs } from '../core/ledger.js';
+import { importedIds } from '../core/importer.js';
 import { cedearRatio, estimateRatio } from '../core/valuation.js';
 import { resolveCcy, ZERO, add } from '../core/fx.js';
 import { expandFlows, optionExpiries, expiredOptions, depositMaturities } from '../core/flows.js';
@@ -495,6 +496,9 @@ function posTable(app, c, all) {
   </div>`;
 }
 
+// Origen de una operación o movimiento, debajo de la fecha
+const origin = (imp, id) => { const b = imp.get(id); return b ? `<span class="sub" title="${esc(b.file)}, importado el ${date(b.date)}">importado</span>` : '<span class="sub">manual</span>'; };
+
 // ── Operaciones ───────────────────────────────────────────────────────────
 function tabOperaciones(app, c) {
   const s = app.state;
@@ -504,6 +508,7 @@ function tabOperaciones(app, c) {
     .filter((t) => !c.pids || c.pids.has(t.pid))
     .filter((t) => !f || t.key.includes(f) || pfName(t.pid).toUpperCase().includes(f) || (t.note || '').toUpperCase().includes(f));
   const fees = effectiveFeePct(list, s.instruments, unitFactor);
+  const imp = importedIds(s);
   return `<div class="card">
     <div class="card-head"><h2>Operaciones</h2><span class="muted small">${list.length}</span><span class="spacer"></span>
       <input id="txfilter" placeholder="Filtrar por ticker, cartera o nota" value="${esc(app.view.txFilter || '')}" data-change="tx-filter" style="width:240px">
@@ -520,7 +525,7 @@ function tabOperaciones(app, c) {
         const kind = t.kind === 'INCOME' ? FLOW_TYPES[t.sub] || 'Cobro' : kindLabel(t);
         const total = t.kind === 'INCOME' ? incomeAmount(t) : t.qty * t.price * uf + (t.kind === 'BUY' ? 1 : -1) * (Number(t.fee) || 0);
         return `<tr>
-          <td>${date(t.date)}</td><td>${esc(pfName(t.pid))}</td>
+          <td>${date(t.date)}${origin(imp, t.id)}</td><td>${esc(pfName(t.pid))}</td>
           <td><span class="badge ${t.kind === 'BUY' ? 'pos' : t.kind === 'SELL' ? 'neg' : ''}">${esc(kind)}</span></td>
           <td><b>${esc(label(inst))}</b></td>
           <td class="small muted">${esc(TYPES[inst.type].label)}</td>
@@ -569,12 +574,13 @@ function cashMovesCard(s, c) {
     })),
   ].filter((m) => m.v).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   if (!moves.length) return '';
+  const imp = importedIds(s);
   return `<div class="card"><h2>Movimientos</h2><div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Cuenta</th><th>Concepto</th><th class="n">Importe</th><th>Nota</th></tr></thead><tbody>
     ${moves.map((m) => {
       const a = accs.get(m.cashId);
       const pf = s.portfolios.find((p) => p.id === a.pid)?.name || '';
       const v = m.v;
-      return `<tr class="click" data-act="${m.act}" data-id="${m.id}"><td>${date(m.date)}</td><td>${esc(pf)} · ${esc(a.label || 'Saldo')}</td><td>${esc(m.what)}</td>
+      return `<tr class="click" data-act="${m.act}" data-id="${m.id}"><td>${date(m.date)}${origin(imp, m.id)}</td><td>${esc(pf)} · ${esc(a.label || 'Saldo')}</td><td>${esc(m.what)}</td>
         <td class="n ${v < 0 ? 'neg' : 'pos'}">${v < 0 ? '−' : '+'}${money(Math.abs(v), a.ccy)}</td><td class="small muted">${esc(m.note || '')}</td></tr>`;
     }).join('')}
   </tbody></table></div></div>`;

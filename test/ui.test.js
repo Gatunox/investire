@@ -326,6 +326,9 @@ test('importar del broker: elegir archivo, revisar, importar y deshacer', async 
   assert.equal($('#modal').open, false, toastText());
   const added = app.state.txs.slice(n);
   assert.ok(added.length > 0 && added.every((t) => t.date.startsWith('2026-12')));
+  const origins = $$('main tbody tr').map((r) => r.querySelector('td .sub')?.textContent);
+  assert.equal(origins.filter((x) => x === 'importado').length, added.length);
+  assert.ok(origins.includes('manual'));
 
   await click('[data-act="broker-import"]');
   fill('pid', ar.id);

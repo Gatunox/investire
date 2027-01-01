@@ -50,6 +50,8 @@ export function planMoves(state, pid, parsed, types = {}) {
     if (!near) return false;
     const t = p.ref;
     if (x.op === 'CASH') return p.list === 'cashMoves' && p.ccy === x.ccy && Math.abs(p.cash - x.cash) < 0.005;
+    // un vencimiento sin la tenencia cargada entró sólo como efectivo
+    if (x.op === 'MAT' && p.list === 'cashMoves') return p.ccy === x.ccy && Math.abs(p.cash - x.cash) < 0.005;
     if (p.list !== 'txs') return false;
     if (x.op === 'CAUC') return p.type === 'CAUCION' && t.kind === 'BUY' && Math.abs(t.qty - x.qty) < 0.005;
     if (!sameSym(p.sym, x.sym)) return false;
@@ -76,7 +78,7 @@ export function planMoves(state, pid, parsed, types = {}) {
     if (x.status || used.has(p)) continue;
     used.add(p);
     x.match = p;
-    x.status = x.op === 'CAUC' ? 'same' : 'conflict';
+    x.status = x.op === 'CAUC' || (x.op === 'MAT' && p.list === 'cashMoves') ? 'same' : 'conflict';
   }
   const cut = state.portfolios.find((p) => p.id === pid)?.statementDate;
   const initial = (x) => state.txs.some((t) => t.pid === pid && t.initial && t.date >= x.date && sameSym(state.instruments[t.key]?.symbol || '', x.sym));
@@ -263,6 +265,9 @@ export function applyStatement(state, pid, parsed, rows, ccys, { date, file = ''
   if (fresh && rows.length) { pf.statementDate = date; b.cut = true; }
   return b;
 }
+
+// Operaciones y movimientos que vinieron de un archivo: id → importación (el resto se cargó a mano)
+export const importedIds = (state) => new Map(state.imports.flatMap((b) => [...b.ids, ...b.replaced.map((r) => r.rec.id)].map((id) => [id, b])));
 
 export function undoImport(state, id) {
   const b = state.imports.find((x) => x.id === id);

@@ -2,7 +2,7 @@
 import { TYPES, CCY_LABEL, FLOW_TYPES, CASH_CONCEPTS, today, unitFactor } from '../core/model.js';
 import { readXlsx } from '../core/xlsx.js';
 import { parsePPI } from '../core/ppi.js';
-import { AR_TYPES, planMoves, planStatement, applyMoves, applyStatement, undoImport, reportedBalances, appBalance, squareCash, oversold } from '../core/importer.js';
+import { AR_TYPES, planMoves, planStatement, applyMoves, applyStatement, undoImport, importedIds, reportedBalances, appBalance, squareCash, oversold } from '../core/importer.js';
 import { market, loadArLists, ensureFxHistory } from '../core/quotes.js';
 import { kindLabel } from '../core/ledger.js';
 import { num, qty, money, esc, parse, date } from './fmt.js';
@@ -18,6 +18,7 @@ export function importForm() {
   let parsed = null, file = '', error = '';
   let ui = null; // lo que va eligiendo el usuario
   let plan = null;
+  let imported = new Map();
 
   const form = openModal({
     title: 'Importar del broker',
@@ -106,12 +107,15 @@ export function importForm() {
   function simulate() {
     const s = structuredClone({ ...app.state, snapshots: {} });
     const list = chosen();
-    applyMoves(s, pid(), parsed, list, { fxOf });
+    const ids = new Set(applyMoves(s, pid(), parsed, list, { fxOf }).ids);
+    const loose = s.cashMoves.filter((m) => ids.has(m.id));
     const to = until();
     const rep = to ? reportedBalances(parsed, to) : {};
     const sold = [...new Set(list.filter(({ item: x }) => x.op === 'SELL').map(({ item: x }) => x.inst.key))];
     return {
       n: list.length, to, rep,
+      // vencimientos sin la tenencia cargada: entran sólo como efectivo
+      cashOnly: new Set(list.filter(({ item: x }) => x.op === 'MAT' && loose.some((m) => m.note === x.desc && m.date === x.date)).map(({ item: x }) => x)),
       short: oversold(s, pid(), sold),
       bal: Object.entries(rep).map(([ccy, v]) => ({ ccy, v, app: appBalance(s, pid(), ccy, to) })),
     };
@@ -135,10 +139,10 @@ export function importForm() {
     INC: FLOW_TYPES[x.sub === 'COUPON' && x.inst?.type && TYPES[x.inst.type].basis !== 100 ? 'INTEREST' : x.sub],
     CASH: `${x.cash < 0 ? 'Egreso' : 'Ingreso'} · ${CASH_CONCEPTS[x.sub]}`,
   })[x.op];
-  const fileRow = (x, lead) => {
+  const fileRow = (x, lead, warn = x.why) => {
     const uf = x.inst?.type ? unitFactor({ type: x.inst.type, basis: TYPES[x.inst.type].basis }) : 1;
     return `<tr><td>${lead}</td><td>${date(x.date)}</td><td>${esc(describe(x))}</td>
-      <td>${x.sym ? `<b>${esc(x.inst.symbol)}</b><span class="sub">${esc([x.inst.type && TYPES[x.inst.type].label, x.sym !== x.inst.symbol && `en PPI ${x.sym}`].filter(Boolean).join(' · '))}</span>` : `<span class="small muted">${esc(x.desc)}</span>`}${x.why ? `<span class="sub warn">${esc(x.why)}</span>` : ''}</td>
+      <td>${x.sym ? `<b>${esc(x.inst.symbol)}</b><span class="sub">${esc([x.inst.type && TYPES[x.inst.type].label, x.sym !== x.inst.symbol && `en PPI ${x.sym}`].filter(Boolean).join(' · '))}</span>` : `<span class="small muted">${esc(x.desc)}</span>`}${warn ? `<span class="sub warn">${esc(warn)}</span>` : ''}</td>
       <td class="n">${x.qty ? qty(x.qty) : ''}</td><td class="n">${x.unit ? money(x.unit / uf, x.ccy, 2) : ''}</td><td class="n">${x.fee ? money(x.fee, x.ccy, 2) : ''}</td>
       <td class="n">${money(x.cash, x.ccy, 2)}<span class="sub">${CCY_LABEL[x.ccy]}</span></td></tr>`;
   };
@@ -148,7 +152,8 @@ export function importForm() {
     const diff = (v, bad) => (x && bad ? `<b class="warn">${v}</b>` : v);
     const uf = tx ? unitFactor(app.state.instruments[t.key]) : 1;
     const what = !tx ? `${t.kind === 'OUT' ? 'Egreso' : 'Ingreso'} · ${CASH_CONCEPTS[t.sub] || ''}` : t.kind === 'INCOME' ? FLOW_TYPES[t.sub] : kindLabel(t);
-    return `<tr class="imp-mine"><td>${lead}</td><td>${diff(date(p.date), x?.date !== p.date)}</td><td>${esc(what)}</td>
+    const from = imported.has(t.id) ? 'importado' : 'manual';
+    return `<tr class="imp-mine"><td>${lead}<span class="sub">${from}</span></td><td>${diff(date(p.date), x?.date !== p.date)}</td><td>${esc(what)}</td>
       <td>${tx ? `<b>${esc(label(app.state.instruments[t.key]))}</b>` : `<span class="small muted">${esc(t.note || '')}</span>`}</td>
       <td class="n">${t.qty ? diff(qty(t.qty), x?.qty && Math.abs(x.qty - t.qty) > 1e-6) : ''}</td>
       <td class="n">${t.qty ? diff(money(t.price, t.ccy, 2), x?.unit && Math.abs(x.unit / uf - t.price) > 0.005) : ''}</td>
@@ -162,6 +167,7 @@ export function importForm() {
 
   function drawMoves() {
     plan = planMoves(app.state, pid(), parsed, ui.types);
+    imported = importedIds(app.state);
     const ms = months();
     const conf = shown('conflict'), news = shown('new'), review = shown('review'), same = shown('same'), before = shown('before'), type = shown('type');
     const only = plan.appOnly.filter((p) => inMonth(p.date));
@@ -176,7 +182,7 @@ export function importForm() {
         <div class="toolbar"><span class="small muted">En cada par, arriba lo del archivo y abajo lo tuyo; lo que difiere va resaltado.</span><select name="allconf" aria-label="Para todos"><option value="">Para todos…</option>${opt('keep', 'Dejar los míos')}${opt('replace', 'Usar los del archivo')}</select></div>
         ${table(conf.map((x) => fileRow(x, sel(x)) + appRow(x.match, x, '<span class="small muted">ya cargado</span>')).join(''))}` : ''}
       ${review.length ? `<h3>Para revisar <span class="muted">${review.length}</span></h3><p class="small muted">Si los marcás, entran sólo como ingreso o egreso de efectivo.</p>${table(review.map((x) => fileRow(x, pickBox(x))).join(''))}` : ''}
-      ${news.length ? `<h3>Nuevos <span class="muted">${news.length}</span></h3>${table(news.map((x) => fileRow(x, pickBox(x))).join(''))}` : ''}
+      ${news.length ? `<h3>Nuevos <span class="muted">${news.length}</span></h3>${table(news.map((x) => fileRow(x, pickBox(x), sim.cashOnly.has(x) ? 'No está cargada la tenencia: entra sólo el efectivo' : '')).join(''))}` : ''}
       ${fold('Ya cargados: no se importan', same.length, table(same.map((x) => fileRow(x, '✓')).join('')))}
       ${fold('Anteriores a la carga inicial: ya están incluidos en ella', before.length, table(before.map((x) => fileRow(x, '')).join('')))}
       ${fold('Están en la app y no en el archivo', only.length, table(only.map((p) => appRow(p)).join('')))}

@@ -7,7 +7,7 @@ import { runLedger } from '../src/core/ledger.js';
 import { market, arBase, mergeArTwins } from '../src/core/quotes.js';
 import { readXlsx } from '../src/core/xlsx.js';
 import { parsePPI, cellNum, cellDate } from '../src/core/ppi.js';
-import { planMoves, applyMoves, planStatement, applyStatement, undoImport, reportedBalances, appBalance, squareCash, oversold, resolveSym } from '../src/core/importer.js';
+import { planMoves, applyMoves, planStatement, applyStatement, undoImport, reportedBalances, appBalance, squareCash, oversold, resolveSym, importedIds } from '../src/core/importer.js';
 
 const close = (a, b, eps = 0.005) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 const L = (list, ...syms) => syms.map((symbol) => [symbol, { symbol, list, c: 1 }]);
@@ -176,6 +176,23 @@ test('estado de cuenta: carga tenencias y saldos; los movimientos anteriores ya 
   assert.ok(mv.some((x) => x.status === 'new'));
   undoImport(s, b.id);
   assert.deepEqual(data(s), data(before));
+});
+
+test('vencimiento sin la tenencia cargada: entra como efectivo y al reimportar ya figura cargado', async () => {
+  const s = setup();
+  const p = await moves();
+  const mat = (st) => planMoves(st, 'p', p).items.find((x) => x.op === 'MAT');
+  const b = applyMoves(s, 'p', p, [{ item: mat(s) }]);
+  assert.equal(s.txs.length, 0);
+  assert.equal(s.cashMoves[0].amount, 1313.2);
+  assert.equal(mat(s).status, 'same');
+  assert.equal(planMoves(s, 'p', p).appOnly.length, 0);
+  assert.ok(importedIds(s).has(s.cashMoves[0].id));
+  // importado dos veces por error: el de más se ve como sobrante
+  applyMoves(s, 'p', p, [{ item: p.items.find((x) => x.op === 'MAT') }].map(({ item }) => ({ item: { ...item, inst: mat(s).inst } })));
+  assert.equal(planMoves(s, 'p', p).appOnly.length, 1);
+  undoImport(s, b.id);
+  assert.equal(s.cashMoves.length, 1);
 });
 
 test('ajustar el saldo inicial deja la cuenta igual que el broker', async () => {
