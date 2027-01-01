@@ -140,10 +140,11 @@ export function planMoves(state, pid, parsed, types = {}) {
 // Las compras y ventas del archivo anteriores a la carga no suman cantidad, pero dicen cuánto se pagó.
 // open = lo que ya había antes del archivo: tenencia − compras + ventas.
 //   full      open = 0: están todas las compras, el promedio es exacto
-//   partial   falta el costo de `open` unidades; con opening[id] (su precio) se completa (mixed)
+//   partial   falta el costo de `open` unidades
 //   mismatch  las operaciones no cierran con la tenencia (títulos transferidos, cambio de ratio…)
 //   nofx      se pagó en otra moneda y no hay tipo de cambio de esa fecha
-export function planCosts(state, pid, parsed, items, { fxOf = () => null, opening = {} } = {}) {
+// Cuando no se puede calcular vale el promedio actual que escriba el usuario: given[id]
+export function planCosts(state, pid, parsed, items, { fxOf = () => null, given = {} } = {}) {
   const from = items.map((x) => x.date).sort()[0];
   const eps = parsed.decimals ? 10 ** -parsed.decimals : EPS;
   return state.txs.filter((t) => t.pid === pid && t.initial && t.price === null && from <= t.date).map((t) => {
@@ -153,25 +154,24 @@ export function planCosts(state, pid, parsed, items, { fxOf = () => null, openin
     const trades = mine.filter((x) => x.op !== 'INC');
     const open = t.qty - trades.reduce((a, x) => a + (x.op === 'BUY' ? x.qty : -x.qty), 0);
     const row = { id: t.id, inst, ccy: t.ccy, qty: t.qty, open: Math.abs(open) < eps ? 0 : open, from };
-    if (open <= -eps) return { ...row, status: 'mismatch' };
-    const paid = opening[t.id];
-    if (row.open && !(paid > 0)) return { ...row, status: 'partial' };
+    const typed = given[t.id] > 0 ? { price: given[t.id], fx: t.fx } : {};
+    if (open <= -eps) return { ...row, ...typed, status: 'mismatch' };
+    if (row.open) return { ...row, ...typed, status: 'partial' };
     const rank = { BUY: 0, INC: 1, SELL: 2 };
     const base = (x) => ({ pid, key: t.key, date: x.date, ccy: x.ccy, fx: fxOf(x.date) });
     const txs = [...mine].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : rank[a.op] - rank[b.op]))
       .map((x) => (x.op === 'INC' ? { ...base(x), kind: 'INCOME', sub: 'AMORT', amount: Math.abs(x.cash) } : { ...base(x), kind: x.op, qty: x.qty, price: x.unit / uf, fee: x.fee }));
-    if (row.open) txs.unshift({ ...base({ date: from, ccy: t.ccy }), kind: 'BUY', qty: row.open, price: paid, fee: 0 });
     let held = 0;
     for (const x of txs) {
       if (x.qty) held += x.kind === 'BUY' ? x.qty : -x.qty;
-      if (held < -eps) return { ...row, status: 'mismatch' };
+      if (held < -eps) return { ...row, ...typed, status: 'mismatch' };
     }
     const { basis, qty } = runLedger({ instruments: { [t.key]: inst }, txs }).positions.get(`${pid}|${t.key}`);
     const price = basis[t.ccy] / qty / uf;
-    if (!(price > 0)) return { ...row, status: Number.isFinite(price) ? 'mismatch' : 'nofx' };
+    if (!(price > 0)) return { ...row, ...typed, status: Number.isFinite(price) ? 'mismatch' : 'nofx' };
     // el TC que reproduce el costo en las tres monedas, cada compra con el de su día
     const fx = basis.MEP > 0 && basis.CCL > 0 && basis.ARS > 0 ? { mep: basis.ARS / basis.MEP, ccl: basis.ARS / basis.CCL } : t.fx;
-    return { ...row, status: row.open ? 'mixed' : 'full', price, fx };
+    return { ...row, status: 'full', price, fx };
   });
 }
 
@@ -180,8 +180,11 @@ export function applyCosts(state, b, rows) {
   for (const r of rows) {
     const t = state.txs.find((x) => x.id === r.id);
     if (!(r.price > 0) || t?.price !== null) continue;
-    b.costs.push({ id: t.id, fx: t.fx, set: r.price });
-    Object.assign(t, { price: r.price, fx: r.fx });
+    // el promedio escrito es el de hoy: incluye lo comprado después de la carga
+    const price = r.status === 'full' ? r.price : openingPrice(state, t, r.price);
+    if (!price) continue;
+    b.costs.push({ id: t.id, fx: t.fx, set: price });
+    Object.assign(t, { price, fx: r.fx });
   }
 }
 
@@ -336,14 +339,15 @@ export function squareCash(state, b, targets, to) {
 }
 
 // ── estado de cuenta ──────────────────────────────────────────────────────
-// Precio de las unidades que ya había antes de las operaciones cargadas para que el promedio final sea
-// `avg`. El costo final es lineal en ese precio: alcanza con probar con 0 y con 1.
-function openingPrice(state, pid, inst, { qty, start, date, total, avg, ccy }) {
-  const cost = (price) => runLedger({
-    instruments: { [inst.key]: inst },
-    txs: [{ pid, key: inst.key, kind: 'BUY', date: start, qty, price, fee: 0, ccy }, ...state.txs.filter((t) => t.pid === pid && t.key === inst.key)],
-  }, { to: date }).positions.get(`${pid}|${inst.key}`).basis[ccy];
-  const c0 = cost(0), p = (avg * total * unitFactor(inst) - c0) / (cost(1) - c0);
+// Precio que tiene que llevar una carga inicial (tx) para que el promedio de toda la tenencia dé `avg`,
+// contando las demás operaciones del activo. El costo es lineal en ese precio: alcanza con probar con 0
+// y con 1. Devuelve 0 si no cierra (lo ya comprado cuesta más que ese promedio, o falta el TC).
+export function openingPrice(state, tx, avg, to = null) {
+  const inst = state.instruments[tx.key];
+  const others = state.txs.filter((t) => t.pid === tx.pid && t.key === tx.key && t.id !== tx.id);
+  const at = (price) => runLedger({ instruments: { [tx.key]: inst }, txs: [{ ...tx, price }, ...others] }, { to }).positions.get(`${tx.pid}|${tx.key}`);
+  const zero = at(0), c0 = zero.basis[tx.ccy];
+  const p = (avg * zero.qty * unitFactor(inst) - c0) / (at(1).basis[tx.ccy] - c0);
   return p > 0 && Number.isFinite(p) ? p : 0;
 }
 
@@ -362,9 +366,7 @@ export function planStatement(state, pid, parsed, date, types = {}) {
     const status = !inst.type ? 'type' : near ? 'same' : Math.abs(held) < EPS ? 'new' : held < p.qty && !txs.some((t) => t.initial) ? 'short' : 'diff';
     const first = txs.map((t) => t.date).sort()[0];
     const add = p.qty - held, start = first && first <= date ? addDays(first, -1) : date;
-    let avg = p.avg ? shown(p.avg) : 0;
-    if (avg && start !== date && (status === 'new' || status === 'short')) avg = shown(openingPrice(state, pid, state.instruments[inst.key], { qty: add, start, date, total: p.qty, avg, ccy: p.ccy }) * factorOf(inst.type));
-    return { n, ...p, inst, held, add, start, price: shown(p.unit), avg, status };
+    return { n, ...p, inst, held, add, start, price: shown(p.unit), avg: p.avg ? shown(p.avg) : 0, status };
   });
   const cash = CCYS.filter((k) => parsed.cash[k]).map((ccy) => {
     const now = appBalance(state, pid, ccy, date);
@@ -376,7 +378,7 @@ export function planStatement(state, pid, parsed, date, types = {}) {
   return { rows, cash, appOnly };
 }
 
-// rows: filas de planStatement (con `cost` si se sabe el precio de compra; si no, queda en blanco); ccys: saldos a cargar
+// rows: filas de planStatement (con `cost` si se sabe el precio promedio de toda la tenencia; si no, queda en blanco); ccys: saldos a cargar
 export function applyStatement(state, pid, parsed, rows, ccys, { date, file = '', fxOf = () => null } = {}) {
   const pf = state.portfolios.find((p) => p.id === pid);
   const fresh = !state.txs.some((t) => t.pid === pid);
@@ -386,7 +388,9 @@ export function applyStatement(state, pid, parsed, rows, ccys, { date, file = ''
     const id = uid();
     // con la antigüedad promedio, el costo en dólares sale del TC de cuando se compró
     const fx = fxOf(r.days && r.start === date ? addDays(date, -r.days) : r.start);
-    state.txs.push({ id, pid, kind: 'BUY', key: inst.key, date: r.start, qty: r.add, price: r.cost || null, fee: 0, ccy: r.ccy, fx, note: '', initial: true });
+    const tx = { id, pid, kind: 'BUY', key: inst.key, date: r.start, qty: r.add, price: r.cost || null, fee: 0, ccy: r.ccy, fx, note: '', initial: true };
+    if (r.cost && r.start !== date) tx.price = openingPrice(state, tx, r.cost, date) || null;
+    state.txs.push(tx);
     b.ids.push(id);
     b.n++;
     seedPrice(state, inst, r.price, r.ccy);

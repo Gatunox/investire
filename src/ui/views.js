@@ -312,7 +312,7 @@ function banners(c) {
       <a href="#" data-act="export">Descargar respaldo</a> · <a href="#" data-act="backup-later">Recordarme en ${BACKUP_SNOOZE} días</a></div>`);
   }
   const nc = [...new Set(c.totals.noCost.map((r) => label(r.inst)))];
-  if (nc.length) out.push(`<div class="note w" style="margin-bottom:14px">${nc.length} activo${nc.length > 1 ? 's' : ''} sin precio de compra (no suman al costo ni a la ganancia): ${nc.slice(0, 8).map(esc).join(', ')}${nc.length > 8 ? '…' : ''}. Completalo en <a href="#" data-act="tab" data-tab="posiciones">Posiciones</a>, columna Precio prom.</div>`);
+  if (nc.length) out.push(`<div class="note w" style="margin-bottom:14px">${nc.length} activo${nc.length > 1 ? 's' : ''} sin precio de compra (no suman al costo ni a la ganancia): ${nc.slice(0, 8).map(esc).join(', ')}${nc.length > 8 ? '…' : ''}. Escribí el promedio actual que te muestra el broker en <a href="#" data-act="tab" data-tab="posiciones">Posiciones</a>, columna Precio prom.</div>`);
   const miss = c.totals.missing;
   if (miss.length) {
     const names = [...new Set(miss.map((r) => label(r.inst)))];
@@ -400,12 +400,12 @@ function posCcySeg(all) {
   return `<span class="seg" title="Monedas a mostrar">${all.map((k) => `<button class="${SHOW.includes(k) ? 'on' : ''}" data-act="pos-ccy" data-ccy="${k}" aria-pressed="${SHOW.includes(k)}">${CCY_LABEL[k]}</button>`).join('')}</span>`;
 }
 
-// Carga inicial sin precio de compra: se completa en la misma celda, en la moneda de la carga
+// Carga inicial sin precio de compra: en la celda se escribe el promedio actual de toda la tenencia
 function costCell(s, x) {
   if (x.noCost.length > 1) return '<td class="n"><span class="badge warn" title="Hay más de una carga sin precio de compra: tocá la fila para editarlas">falta</span></td>';
   const t = s.txs.find((y) => y.id === x.noCost[0]);
   const per = TYPES[x.inst.type].basis === 100 ? ' c/100' : '';
-  return `<td class="n"><input id="cost-${t.id}" class="n cost-in" inputmode="decimal" data-act="pe-noop" data-id="${t.id}" placeholder="falta" aria-label="Precio de compra de ${esc(label(x.inst))}"><span class="sub">${CCY_LABEL[t.ccy]}${per}${Math.abs(t.qty - x.qty) > 1e-6 ? `<br><span class="warn" title="El resto ya tiene precio: el promedio los combina">sólo las ${qty(t.qty)} de la carga inicial</span>` : ''}</span></td>`;
+  return `<td class="n"><input id="cost-${t.id}" class="n cost-in" inputmode="decimal" data-act="pe-noop" data-id="${t.id}" placeholder="falta" title="Precio promedio actual de toda la tenencia, el que te muestra el broker" aria-label="Precio promedio actual de ${esc(label(x.inst))}"><span class="sub">${CCY_LABEL[t.ccy]}${per}</span></td>`;
 }
 
 function posTable(app, c, all) {

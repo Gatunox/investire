@@ -10,7 +10,7 @@ import { fxAt } from '../core/quotes.js';
 import { parse, money } from './fmt.js';
 import { txForm, instForm, pfForm, cashForm, cashMoveForm, flowForm, receiveForm, yearEndForm, openModal, confirmDialog, pinForm } from './forms.js';
 import { importForm } from './import.js';
-import { removeTxs } from '../core/importer.js';
+import { removeTxs, openingPrice } from '../core/importer.js';
 import { label, shownTxs, defaultReportYear, pricesTable } from './views.js';
 
 function download(name, text, type) {
@@ -488,7 +488,10 @@ document.addEventListener('focusout', (e) => {
   if (app.rendering || !e.target.matches?.('input.cost-in')) return;
   const v = parse(e.target.value), t = app.state.txs.find((x) => x.id === e.target.dataset.id);
   if (!t || !(v > 0)) return;
-  t.price = v;
+  // v es el promedio de toda la tenencia: la carga inicial lleva el que lo hace dar, con lo comprado después
+  const price = openingPrice(app.state, t, v);
+  if (!price) { toast('Con ese promedio no cierran las otras compras cargadas: revisalo o editá la carga inicial en Operaciones', 5000); return; }
+  t.price = price;
   setTimeout(() => app.commit()); // después de que el foco llegó a la casilla siguiente
 });
 

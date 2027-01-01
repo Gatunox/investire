@@ -9,7 +9,7 @@ import { buildReport } from '../src/core/report.js';
 import { market, arBase, mergeArTwins } from '../src/core/quotes.js';
 import { readXlsx } from '../src/core/xlsx.js';
 import { parsePPI, cellNum, cellDate } from '../src/core/ppi.js';
-import { planMoves, applyMoves, planStatement, applyStatement, undoImport, reportedBalances, appBalance, squareCash, oversold, resolveSym, importedIds, planCosts, applyCosts, historyGaps } from '../src/core/importer.js';
+import { planMoves, applyMoves, planStatement, applyStatement, undoImport, reportedBalances, appBalance, squareCash, oversold, resolveSym, importedIds, planCosts, applyCosts, historyGaps, openingPrice } from '../src/core/importer.js';
 
 const close = (a, b, eps = 0.005) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 const L = (list, ...syms) => syms.map((symbol) => [symbol, { symbol, list, c: 1 }]);
@@ -269,13 +269,16 @@ test('precio promedio: con todas las compras es exacto, también en dólares, y 
   assert.deepEqual(data(s), data(before));
 });
 
-test('precio promedio: si faltan compras no se inventa, y con lo que se pagó por el resto se combina', () => {
-  const { plan } = costCase(100, [['BUY', '2026-10-01', 30, 2000]]);
+test('precio promedio: si faltan compras no se inventa: vale el promedio que escriba el usuario', () => {
+  const { s, parsed, plan } = costCase(100, [['BUY', '2026-10-01', 30, 2000], ['BUY', '2026-12-20', 50, 2000]]);
   const [r] = plan({ fxOf });
   assert.deepEqual([r.status, r.open, r.price], ['partial', 70, undefined]);
-  const [m] = plan({ fxOf, opening: { ini: 1000 } });
-  assert.equal(m.status, 'mixed');
-  close(m.price, (70 * 1000 + 30 * 2000) / 100);
+  assert.equal(plan({ fxOf, given: { ini: 1300 } })[0].price, 1300);
+  // el promedio que muestra el broker ya incluye la compra posterior a la carga, que entra en la misma importación
+  const p = planMoves(s, 'p', parsed);
+  const b = applyMoves(s, 'p', parsed, all(p));
+  applyCosts(s, b, planCosts(s, 'p', parsed, p.items, { fxOf, given: { ini: 1500 } }));
+  close(s.txs.find((t) => t.id === 'ini').price, 1250);
 });
 
 test('precio promedio: operaciones que no cierran, otra moneda sin TC y archivos posteriores', () => {
@@ -329,8 +332,15 @@ test('estado de cuenta después de los movimientos: suma lo que falta antes de e
   assert.deepEqual([c.status, c.price], ['full', 900]);
   undoImport(s, b.id);
   assert.deepEqual(data(s), data(before));
-  // con el promedio total informado (Balanz), se despeja el de las que faltan
-  close(planStatement(s, 'p', st(1300), '2026-12-16').rows[0].avg, 1000);
+  // con el promedio de toda la tenencia se despeja el de las que faltan
+  const [q] = planStatement(s, 'p', st(1300), '2026-12-16').rows;
+  assert.equal(q.avg, 1300);
+  const b2 = applyStatement(s, 'p', st(), [{ ...q, cost: q.avg }], [], { date: '2026-12-16' });
+  const ini = s.txs.find((x) => x.initial);
+  close(ini.price, 1000);
+  close(pos().basis.ARS / pos().qty, 1300);
+  assert.equal(openingPrice(s, ini, 100), 0); // menos que lo ya pagado por las otras: no cierra
+  undoImport(s, b2.id);
   // con carga inicial previa la diferencia es otra cosa: no se toca
   s.txs.unshift({ ...t('i', 'BUY', '2026-09-01', 5, 1), initial: true });
   assert.equal(planStatement(s, 'p', st(), '2026-12-16').rows[0].status, 'diff');

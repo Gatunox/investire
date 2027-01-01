@@ -426,11 +426,12 @@ test('importar movimientos completa el precio de compra de la carga inicial', as
   const body = () => $('#imp').textContent.replace(/\s+/g, ' ');
   assert.match(body(), /Precio promedio de compra 1 de 2/);
   assert.match(body(), /El archivo no tiene sus compras/);
-  const open = $('#imp [data-opening="iniNVDA"]');
+  const open = $('#imp [data-given="iniNVDA"]');
   open.value = '9.000,5';
   open.dispatchEvent(new Event('change', { bubbles: true }));
   await tick(20);
   assert.match(body(), /Precio promedio de compra 2 de 2/);
+  assert.match(body(), /el precio promedio actual que te muestra el broker/);
   // sólo los precios: se desmarca todo lo demás
   for (const n of $$('#imp [data-pick]:checked').map((x) => x.dataset.pick)) { const el = $(`#imp [data-pick="${n}"]`); el.checked = false; el.dispatchEvent(new Event('change', { bubbles: true })); }
   for (const t of $$('#imp [data-type]').map((x) => x.dataset.type)) { const el = $(`#imp [data-type="${t}"]`); el.value = 'CEDEAR'; el.dispatchEvent(new Event('change', { bubbles: true })); }
