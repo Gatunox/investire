@@ -271,6 +271,15 @@ dialog::backdrop { background: rgba(0,0,0,0.55); }
 .list-plain li { padding: 6px 0; border-bottom: 1px solid var(--border-soft); display: flex; gap: 10px; align-items: baseline; }
 .list-plain li:last-child { border-bottom: 0; }
 
+/* importar del broker */
+input[type="file"] { padding: 5px 10px !important; }
+#imp { margin-top: 14px; display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+#imp h3 { margin: 10px 0 0; }
+#imp select[data-choice] { width: auto; }
+#imp input[data-cost] { width: 130px; }
+#imp tr.imp-mine td { background: var(--panel-2); }
+#imp .imp-fold summary { cursor: pointer; padding: 4px 0; }
+
 footer.foot { margin-top: 32px; color: var(--faint); font-size: 0.75rem; display: flex; gap: 16px; flex-wrap: wrap; }
 
 /* impresión del reporte */

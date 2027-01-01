@@ -1,0 +1,249 @@
+// Importar el estado de cuenta o los movimientos de un broker: elegir archivo, revisar y confirmar.
+import { TYPES, CCY_LABEL, FLOW_TYPES, CASH_CONCEPTS, today, unitFactor } from '../core/model.js';
+import { readXlsx } from '../core/xlsx.js';
+import { parsePPI } from '../core/ppi.js';
+import { AR_TYPES, planMoves, planStatement, applyMoves, applyStatement, undoImport, reportedBalances, appBalance, squareCash, oversold } from '../core/importer.js';
+import { market, loadArLists, ensureFxHistory } from '../core/quotes.js';
+import { kindLabel } from '../core/ledger.js';
+import { num, qty, money, esc, parse, date } from './fmt.js';
+import { label } from './views.js';
+import { openModal, confirmDialog, fxFor, defaultPid, opt, pfOptions } from './forms.js';
+import { app, toast, refreshQuotes } from '../main.js';
+
+const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const monthName = (m) => `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+export function importForm() {
+  let parsed = null, file = '', error = '';
+  let ui = null; // lo que va eligiendo el usuario
+  let plan = null;
+
+  const form = openModal({
+    title: 'Importar del broker',
+    wide: true,
+    saveLabel: 'Importar',
+    body: `<div class="form">
+      <label class="f s2">Cartera<select name="pid">${pfOptions(defaultPid())}</select></label>
+      <label class="f s2">Archivo de Excel (.xlsx)<input type="file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
+    </div>
+    <div id="imp"></div>`,
+    onSave: () => {
+      const r = !plan ? null : parsed.kind === 'moves' ? saveMoves() : saveStatement();
+      if (!r) throw new Error(parsed ? 'No hay nada marcado para importar' : 'Elegí el archivo del broker');
+      toast(`${plural(r.n, 'movimiento importado', 'movimientos importados')}. Se puede deshacer desde Importar`, 4000);
+      setTimeout(() => refreshQuotes({ force: true }));
+    },
+  });
+  const box = form.querySelector('#imp');
+  const pid = () => form.querySelector('[name="pid"]').value;
+  const fxOf = (d) => fxFor(d).fx;
+
+  const reset = () => { ui = { types: {}, months: null, off: new Set(), on: new Set(), choice: {}, square: false, date: parsed?.date || today(), cost: {} }; };
+
+  form.querySelector('[name="file"]').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    parsed = null; error = ''; file = f.name;
+    box.innerHTML = '<p class="muted">Leyendo…</p>';
+    try {
+      parsed = parsePPI(await readXlsx(await f.arrayBuffer()));
+      if (!parsed) throw new Error('No reconozco el formato. Por ahora se pueden importar los movimientos y el estado de cuenta de PPI, en Excel');
+      const src = app.state.settings.sources;
+      if (app.state.settings.refresh !== 'manual') {
+        // sin red también se puede importar: el tipo de activo y el TC se completan a mano o después
+        await Promise.all([!market.ts && src.ar && loadArLists().catch(() => {}), src.fxHist && ensureFxHistory().catch(() => {})]);
+      }
+    } catch (err) { parsed = null; error = err.message; }
+    reset();
+    draw();
+  });
+
+  box.addEventListener('change', (e) => {
+    const el = e.target, d = el.dataset;
+    if (d.type) ui.types[d.type] = el.value;
+    else if (d.month === 'all') ui.months = null;
+    else if (d.month) {
+      const all = months();
+      const set = new Set(ui.months || all);
+      el.checked ? set.add(d.month) : set.delete(d.month);
+      ui.months = set.size === all.length ? null : set;
+    } else if (d.pick) {
+      (el.checked ? ui.on : ui.off).add(d.pick);
+      (el.checked ? ui.off : ui.on).delete(d.pick);
+    } else if (d.choice) ui.choice[d.choice] = el.value;
+    else if (el.name === 'allconf') for (const x of shown('conflict')) ui.choice[x.n] = el.value;
+    else if (el.name === 'square') ui.square = el.checked;
+    else if (el.name === 'stdate') ui.date = el.value || today();
+    else if (d.cost) { ui.cost[d.cost] = parse(el.value); return; }
+    else return;
+    draw();
+  });
+  form.querySelector('[name="pid"]').addEventListener('change', () => { if (parsed) reset(); draw(); });
+  box.addEventListener('click', async (e) => {
+    const id = e.target.closest('[data-undo]')?.dataset.undo;
+    const b = id && app.state.imports.find((x) => x.id === id);
+    if (!b || !await confirmDialog({ title: 'Deshacer importación', message: `Se borra lo que agregó ${b.file} y vuelve a quedar lo que reemplazó.`, ok: 'Deshacer' })) return;
+    undoImport(app.state, id);
+    app.commit();
+    toast('Importación deshecha');
+    draw();
+  });
+
+  // ── movimientos ──
+  const months = () => [...new Set(parsed.items.map((x) => x.date.slice(0, 7)))].sort();
+  const inMonth = (d) => !ui.months || ui.months.has(d.slice(0, 7));
+  const shown = (status) => plan.items.filter((x) => x.status === status && inMonth(x.date));
+  const picked = (x) => (x.status === 'new' ? !ui.off.has(String(x.n)) : x.status === 'review' && ui.on.has(String(x.n)));
+  const chosen = () => plan.items.filter((x) => inMonth(x.date)).flatMap((x) => {
+    const c = x.status === 'conflict' && ui.choice[x.n];
+    return picked(x) || c === 'replace' || c === 'both' ? [{ item: x, replace: c === 'replace' }] : [];
+  });
+  // hasta dónde llega lo elegido: la última fila del archivo dentro de los meses marcados
+  const until = () => parsed.balances.flat().map((r) => r.date).filter(inMonth).sort().at(-1);
+
+  // Importa sobre una copia, para mostrar cómo quedaría
+  function simulate() {
+    const s = structuredClone({ ...app.state, snapshots: {} });
+    const list = chosen();
+    applyMoves(s, pid(), parsed, list, { fxOf });
+    const to = until();
+    const rep = to ? reportedBalances(parsed, to) : {};
+    const sold = [...new Set(list.filter(({ item: x }) => x.op === 'SELL').map(({ item: x }) => x.inst.key))];
+    return {
+      n: list.length, to, rep,
+      short: oversold(s, pid(), sold),
+      bal: Object.entries(rep).map(([ccy, v]) => ({ ccy, v, app: appBalance(s, pid(), ccy, to) })),
+    };
+  }
+
+  function saveMoves() {
+    const list = chosen();
+    const missing = shown('type');
+    if (missing.length) throw new Error(`Elegí el tipo de activo de ${missing[0].sym}`);
+    const sim = simulate();
+    if (sim.short.length) throw new Error(`Hay ventas de ${label(app.state.instruments[sim.short[0].key] || { symbol: sim.short[0].key.split(':')[1] })} sin la tenencia cargada: mirá el aviso`);
+    const off = sim.bal.some((b) => Math.abs(b.v - b.app) >= 0.005);
+    if (!list.length && !(ui.square && off)) return null;
+    const b = applyMoves(app.state, pid(), parsed, list, { file, fxOf });
+    if (ui.square) squareCash(app.state, b, sim.rep, sim.to);
+    return b;
+  }
+
+  const describe = (x) => ({
+    BUY: 'Compra', SELL: 'Venta', MAT: 'Vencimiento', CAUC: 'Caución colocadora',
+    INC: FLOW_TYPES[x.sub === 'COUPON' && x.inst?.type && TYPES[x.inst.type].basis !== 100 ? 'INTEREST' : x.sub],
+    CASH: `${x.cash < 0 ? 'Egreso' : 'Ingreso'} · ${CASH_CONCEPTS[x.sub]}`,
+  })[x.op];
+  const fileRow = (x, lead) => {
+    const uf = x.inst?.type ? unitFactor({ type: x.inst.type, basis: TYPES[x.inst.type].basis }) : 1;
+    return `<tr><td>${lead}</td><td>${date(x.date)}</td><td>${esc(describe(x))}</td>
+      <td>${x.sym ? `<b>${esc(x.inst.symbol)}</b><span class="sub">${esc([x.inst.type && TYPES[x.inst.type].label, x.sym !== x.inst.symbol && `en PPI ${x.sym}`].filter(Boolean).join(' · '))}</span>` : `<span class="small muted">${esc(x.desc)}</span>`}${x.why ? `<span class="sub warn">${esc(x.why)}</span>` : ''}</td>
+      <td class="n">${x.qty ? qty(x.qty) : ''}</td><td class="n">${x.unit ? money(x.unit / uf, x.ccy, 2) : ''}</td><td class="n">${x.fee ? money(x.fee, x.ccy, 2) : ''}</td>
+      <td class="n">${money(x.cash, x.ccy, 2)}<span class="sub">${CCY_LABEL[x.ccy]}</span></td></tr>`;
+  };
+  // lo que ya está en la app; los datos que difieren del archivo (x) van resaltados
+  const appRow = (p, x, lead = '') => {
+    const t = p.ref, tx = p.list === 'txs';
+    const diff = (v, bad) => (x && bad ? `<b class="warn">${v}</b>` : v);
+    const uf = tx ? unitFactor(app.state.instruments[t.key]) : 1;
+    const what = !tx ? `${t.kind === 'OUT' ? 'Egreso' : 'Ingreso'} · ${CASH_CONCEPTS[t.sub] || ''}` : t.kind === 'INCOME' ? FLOW_TYPES[t.sub] : kindLabel(t);
+    return `<tr class="imp-mine"><td>${lead}</td><td>${diff(date(p.date), x?.date !== p.date)}</td><td>${esc(what)}</td>
+      <td>${tx ? `<b>${esc(label(app.state.instruments[t.key]))}</b>` : `<span class="small muted">${esc(t.note || '')}</span>`}</td>
+      <td class="n">${t.qty ? diff(qty(t.qty), x?.qty && Math.abs(x.qty - t.qty) > 1e-6) : ''}</td>
+      <td class="n">${t.qty ? diff(money(t.price, t.ccy, 2), x?.unit && Math.abs(x.unit / uf - t.price) > 0.005) : ''}</td>
+      <td class="n">${t.qty ? diff(money(Number(t.fee) || 0, t.ccy, 2), x && Math.abs((x.fee || 0) - (Number(t.fee) || 0)) > 0.005) : ''}</td>
+      <td class="n">${diff(money(p.cash, p.ccy, 2), x && Math.abs(x.cash - p.cash) >= 0.005)}<span class="sub">${diff(CCY_LABEL[p.ccy], x?.ccy !== p.ccy)}</span></td></tr>`;
+  };
+  const table = (rows) => `<div class="tbl-wrap"><table><thead><tr><th></th><th>Fecha</th><th>Movimiento</th><th>Activo / detalle</th><th class="n">Cantidad</th><th class="n">Precio</th><th class="n">Comisión</th><th class="n">Importe</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  const fold = (title, n, body) => (n ? `<details class="imp-fold"><summary>${title} <span class="muted">${n}</span></summary>${body}</details>` : '');
+  const pickBox = (x) => `<input type="checkbox" data-pick="${x.n}" ${picked(x) ? 'checked' : ''} aria-label="Importar">`;
+  const typePickers = (syms) => (syms.length ? `<h3>¿Qué tipo de activo es?</h3><div class="toolbar">${syms.map(([sym, name]) => `<label class="chk small"><b>${esc(sym)}</b> ${esc(name || '')}<select data-type="${esc(sym)}"><option value="">Elegir…</option>${AR_TYPES.map((t) => opt(t, TYPES[t].label)).join('')}</select></label>`).join('')}</div>` : '');
+
+  function drawMoves() {
+    plan = planMoves(app.state, pid(), parsed, ui.types);
+    const ms = months();
+    const conf = shown('conflict'), news = shown('new'), review = shown('review'), same = shown('same'), before = shown('before'), type = shown('type');
+    const only = plan.appOnly.filter((p) => inMonth(p.date));
+    const sim = simulate();
+    const off = sim.bal.filter((b) => Math.abs(b.v - b.app) >= 0.005);
+    const sel = (x) => `<select data-choice="${x.n}" aria-label="Qué hacer">${opt('keep', 'Dejar el mío', ui.choice[x.n])}${opt('replace', 'Usar el del archivo', ui.choice[x.n])}${opt('both', 'Son dos distintos', ui.choice[x.n])}</select>`;
+    box.innerHTML = `<p class="imp-sum"><b>Movimientos de PPI</b> · ${date(parsed.items.at(-1)?.date)} al ${date(parsed.items[0]?.date)}</p>
+      ${ms.length > 1 ? `<div class="toolbar"><span class="small muted">Qué meses importar:</span><label class="chk small"><input type="checkbox" data-month="all" ${ui.months ? '' : 'checked disabled'}> Todos</label>${ms.map((m) => `<label class="chk small"><input type="checkbox" data-month="${m}" ${inMonth(m) ? 'checked' : ''}> ${monthName(m)}</label>`).join('')}</div>` : ''}
+      ${typePickers([...new Set(type.map((x) => x.sym))].map((s) => [s, parsed.names[s]]))}
+      ${sim.short.length ? `<p class="note w">Estas ventas superan lo que tenés cargado: ${sim.short.map((o) => `<b>${esc(o.key.split(':')[1])}</b> (faltan ${qty(o.qty)} al ${date(o.date)})`).join(', ')}. Cargá antes la tenencia inicial o la compra, o desmarcá la venta.</p>` : ''}
+      ${conf.length ? `<h3>Parecidos a algo que ya cargaste <span class="muted">${conf.length}</span></h3>
+        <div class="toolbar"><span class="small muted">En cada par, arriba lo del archivo y abajo lo tuyo; lo que difiere va resaltado.</span><select name="allconf" aria-label="Para todos"><option value="">Para todos…</option>${opt('keep', 'Dejar los míos')}${opt('replace', 'Usar los del archivo')}</select></div>
+        ${table(conf.map((x) => fileRow(x, sel(x)) + appRow(x.match, x, '<span class="small muted">ya cargado</span>')).join(''))}` : ''}
+      ${review.length ? `<h3>Para revisar <span class="muted">${review.length}</span></h3><p class="small muted">Si los marcás, entran sólo como ingreso o egreso de efectivo.</p>${table(review.map((x) => fileRow(x, pickBox(x))).join(''))}` : ''}
+      ${news.length ? `<h3>Nuevos <span class="muted">${news.length}</span></h3>${table(news.map((x) => fileRow(x, pickBox(x))).join(''))}` : ''}
+      ${fold('Ya cargados: no se importan', same.length, table(same.map((x) => fileRow(x, '✓')).join('')))}
+      ${fold('Anteriores a la carga inicial: ya están incluidos en ella', before.length, table(before.map((x) => fileRow(x, '')).join('')))}
+      ${fold('Están en la app y no en el archivo', only.length, table(only.map((p) => appRow(p)).join('')))}
+      ${parsed.internal ? `<p class="small muted">Se omiten ${parsed.internal} pases entre las dos cuentas de dólares CV7000: en la app son una sola cuenta (USD CCL).</p>` : ''}
+      ${sim.bal.length ? `<h3>Control de saldos al ${date(sim.to)}</h3>
+        <div class="tbl-wrap"><table><thead><tr><th>Cuenta</th><th class="n">Según PPI</th><th class="n">En la app al importar</th><th class="n">Diferencia</th></tr></thead><tbody>
+        ${sim.bal.map((b) => { const d = b.v - b.app; return `<tr><td>${CCY_LABEL[b.ccy]}</td><td class="n">${money(b.v, b.ccy, 2)}</td><td class="n">${money(b.app, b.ccy, 2)}</td><td class="n">${Math.abs(d) < 0.005 ? '<span class="pos">✓ coincide</span>' : `<b class="warn">${money(d, b.ccy, 2)}</b>`}</td></tr>`; }).join('')}</tbody></table></div>
+        ${off.length ? `<label class="chk small"><input type="checkbox" name="square" ${ui.square ? 'checked' : ''}> Corregir el saldo inicial de esas cuentas para que coincidan con PPI</label>` : ''}` : ''}`;
+    setSave(sim.n ? `Importar ${sim.n}` : 'Importar');
+  }
+
+  // ── estado de cuenta ──
+  const stOn = (id, status) => (status === 'new' ? !ui.off.has(id) : status === 'diff' && ui.on.has(id));
+  function drawStatement() {
+    plan = planStatement(app.state, pid(), parsed, ui.date, ui.types);
+    const mark = (id, status) => (status === 'same' ? '✓' : status === 'type' ? '' : `<input type="checkbox" data-pick="${id}" ${stOn(id, status) ? 'checked' : ''} aria-label="Importar">`);
+    const type = plan.rows.filter((r) => r.status === 'type');
+    const diff = plan.rows.filter((r) => r.status === 'diff');
+    const n = plan.rows.filter((r) => r.status === 'new' && stOn('p' + r.n, r.status)).length + plan.cash.filter((c) => stOn('c' + c.ccy, c.status)).length;
+    box.innerHTML = `<p class="imp-sum"><b>Estado de cuenta de PPI</b></p>
+      <div class="form"><label class="f">Fecha del informe<input type="date" name="stdate" value="${ui.date}">${parsed.date ? '' : '<span class="hint warn">No la encontré en el archivo: revisala</span>'}</label>
+      <p class="small muted s3">Carga las tenencias y los saldos a esa fecha. El informe no dice a cuánto compraste: si no completás el precio de compra se usa el del informe, y la ganancia se cuenta desde esa fecha.</p></div>
+      ${typePickers(type.map((r) => [r.sym, r.name]))}
+      <h3>Tenencias</h3>
+      <div class="tbl-wrap"><table><thead><tr><th></th><th>Activo</th><th class="n">Según PPI</th><th class="n">En la app</th><th class="n">Precio del informe</th><th class="n">Precio de compra</th></tr></thead><tbody>
+      ${plan.rows.map((r) => `<tr><td>${r.status === 'diff' ? '≠' : mark('p' + r.n, r.status)}</td><td><b>${esc(r.inst.symbol)}</b><span class="sub">${esc([r.inst.type && TYPES[r.inst.type].label, r.sym !== r.inst.symbol && `en PPI ${r.sym}`, r.name].filter(Boolean).join(' · '))}</span></td>
+        <td class="n">${qty(r.qty)}</td><td class="n">${r.status === 'diff' ? `<b class="warn">${qty(r.held)}</b>` : r.held ? qty(r.held) : '—'}</td>
+        <td class="n">${money(r.price, r.ccy, 2)}<span class="sub">${CCY_LABEL[r.ccy]}${r.inst.type && TYPES[r.inst.type].basis === 100 ? ' · cada 100' : ''}</span></td>
+        <td class="n">${r.status === 'new' ? `<input class="n" data-cost="${r.n}" inputmode="decimal" placeholder="${esc(num(r.price, 2))}" value="${ui.cost[r.n] > 0 ? esc(String(ui.cost[r.n]).replace('.', ',')) : ''}" aria-label="Precio de compra">` : ''}</td></tr>`).join('')}</tbody></table></div>
+      ${diff.length ? `<p class="note w">Las marcadas con ≠ ya están en la cartera con otra cantidad y no se tocan: falta o sobra alguna operación.</p>` : ''}
+      ${fold('Están en la app y no en el informe', plan.appOnly.length, `<ul class="list-plain">${plan.appOnly.map((p) => `<li><b>${esc(label(app.state.instruments[p.key]))}</b> ${qty(p.qty)}</li>`).join('')}</ul>`)}
+      <h3>Efectivo</h3>
+      <div class="tbl-wrap"><table><thead><tr><th></th><th>Cuenta</th><th class="n">Según PPI</th><th class="n">En la app</th></tr></thead><tbody>
+      ${plan.cash.map((c) => `<tr><td>${mark('c' + c.ccy, c.status)}</td><td>${CCY_LABEL[c.ccy]}</td><td class="n">${money(c.amount, c.ccy, 2)}</td><td class="n">${c.status === 'diff' ? `<b class="warn">${money(c.now, c.ccy, 2)}</b>` : money(c.now, c.ccy, 2)}</td></tr>`).join('')}</tbody></table></div>
+      ${plan.cash.some((c) => c.status === 'diff') ? '<p class="small muted">Si marcás una cuenta con otro saldo, se corrige su saldo inicial para que coincida con el informe.</p>' : ''}`;
+    setSave(n ? `Importar ${n}` : 'Importar');
+  }
+
+  function saveStatement() {
+    const missing = plan.rows.find((r) => r.status === 'type');
+    if (missing) throw new Error(`Elegí el tipo de activo de ${missing.sym}`);
+    const rows = plan.rows.filter((r) => r.status === 'new' && stOn('p' + r.n, r.status)).map((r) => ({ ...r, cost: ui.cost[r.n] > 0 ? ui.cost[r.n] : 0 }));
+    const ccys = plan.cash.filter((c) => stOn('c' + c.ccy, c.status)).map((c) => c.ccy);
+    if (!rows.length && !ccys.length) return null;
+    return applyStatement(app.state, pid(), parsed, rows, ccys, { date: ui.date, file, fx: fxOf(ui.date) });
+  }
+
+  // ── pantalla inicial ──
+  function drawStart() {
+    plan = null;
+    const list = app.state.imports.filter((b) => b.pid === pid()).reverse();
+    box.innerHTML = `${error ? `<p class="note w">${esc(error)}</p>` : ''}
+      <p class="small muted">Por ahora lee los Excel de PPI: el <b>estado de cuenta</b>, para la carga inicial, y los <b>movimientos</b>, para las novedades. El archivo se lee en este navegador y no se envía a ningún lado. Antes de guardar vas a ver qué entra, qué ya estaba y qué difiere.</p>
+      ${list.length ? `<h3>Importaciones de esta cartera</h3><ul class="list-plain">${list.map((b) => `<li><span>${date(b.date)}</span><span>${esc(b.file)} <span class="muted small">${plural(b.n, 'movimiento', 'movimientos')}</span></span><button type="button" data-undo="${b.id}" style="margin-left:auto">Deshacer</button></li>`).join('')}</ul>` : ''}`;
+    setSave('Importar');
+  }
+
+  const setSave = (t) => { form.querySelector('[type="submit"]').textContent = t; };
+  function draw() {
+    const top = form.parentElement.scrollTop;
+    const open = [...box.querySelectorAll('details')].map((d) => d.open && d.querySelector('summary').textContent.replace(/\d+$/, ''));
+    if (!parsed) drawStart();
+    else if (parsed.kind === 'moves') drawMoves();
+    else drawStatement();
+    box.querySelectorAll('details').forEach((d) => { if (open.includes(d.querySelector('summary').textContent.replace(/\d+$/, ''))) d.open = true; });
+    form.parentElement.scrollTop = top;
+  }
+  reset();
+  draw();
+}

@@ -55,14 +55,21 @@ export function arCcy(symbol) {
   const list = market.arRaw[symbol]?.list;
   const base = symbol.slice(0, -1);
   const twin = base + (last === 'D' ? 'C' : 'D');
-  const sib = [base, base + 'O', twin].some((s) => market.arRaw[s]?.list === list);
+  const sib = list && [base, base + 'O', twin].some((s) => market.arRaw[s]?.list === list);
   if (!sib) return 'ARS';
   return last === 'D' ? 'MEP' : 'CCL';
 }
 
-// Especie de BYMA de un ticker en dólares: AL30D / AL30C → AL30 (es el mismo bono, otra moneda de pago)
+// Especie en pesos de un ticker de BYMA (es el mismo título, otra moneda de pago):
+// AL30D / AL30C → AL30, y en las ONs YMCJD / YMCJC (o YMCJ a secas) → YMCJO.
 export function arBase(symbol) {
-  return symbol && arCcy(symbol) !== 'ARS' ? symbol.slice(0, -1) : symbol;
+  const raw = market.arRaw;
+  if (!symbol) return symbol;
+  if (arCcy(symbol) !== 'ARS') {
+    const base = symbol.slice(0, -1);
+    return [base, base + 'O'].find((x) => raw[x]?.list === raw[symbol].list) || symbol;
+  }
+  return !raw[symbol] && raw[symbol + 'O']?.list === 'arg_corp' ? symbol + 'O' : symbol;
 }
 
 // Junta instrumentos cargados con el ticker en dólares (AL30D) con su especie (AL30):
@@ -98,6 +105,17 @@ export function arQuote(symbol) {
   return { price, ccy: arCcy(symbol), pct: x.pct_change ?? null };
 }
 
+// Listas de BYMA: precios y a qué tipo de activo pertenece cada ticker
+export async function loadArLists() {
+  const lists = await Promise.all(AR_LISTS.map((l) => getJSON(D912 + l).then((rows) => ({ l, rows }))));
+  market.arRaw = {}; market.ar = {};
+  for (const { l, rows } of lists) for (const x of rows) {
+    market.arRaw[x.symbol] = { ...x, list: l };
+    market.ar[x.symbol] = lastPrice(x);
+  }
+  market.ts = new Date().toISOString();
+}
+
 // Trae todo lo que hace falta para los instrumentos cargados.
 // Devuelve { fx, prices, log } — prices sólo incluye lo que se pudo obtener.
 export async function fetchQuotes(state) {
@@ -128,14 +146,7 @@ export async function fetchQuotes(state) {
   }
 
   if (on.ar && (has('ar') || hasCedear || has('us'))) { // con acciones de EE.UU.: para aproximar las que no trae Data912
-    jobs.push(Promise.all(AR_LISTS.map((l) => getJSON(D912 + l).then((rows) => ({ l, rows }))))
-      .then((lists) => {
-        market.arRaw = {}; market.ar = {};
-        for (const { l, rows } of lists) for (const x of rows) {
-          market.arRaw[x.symbol] = { ...x, list: l };
-          market.ar[x.symbol] = lastPrice(x);
-        }
-        market.ts = now;
+    jobs.push(loadArLists().then(() => {
         log.push({ src: 'Data912 BYMA', ok: true, n: Object.keys(market.arRaw).length });
       }).catch((e) => log.push({ src: 'Data912 BYMA', ok: false, err: String(e.message || e) })));
   }

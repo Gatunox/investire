@@ -237,7 +237,7 @@ function tabResumen(app, c) {
   const s = app.state;
   if (!s.txs.length && !s.cash.length) {
     return `<div class="card empty"><h2>Cartera vacía</h2><p>Cargá tu primer activo con ticker, cantidad y precio promedio, o el efectivo que tenés en bancos y billeteras.</p>
-      <div class="toolbar" style="justify-content:center"><button class="primary" data-act="tx-new">Agregar activo</button><button data-act="cash-new">Agregar efectivo</button></div></div>`;
+      <div class="toolbar" style="justify-content:center"><button class="primary" data-act="tx-new">Agregar activo</button><button data-act="cash-new">Agregar efectivo</button><button data-act="broker-import">Importar del broker</button></div></div>`;
   }
   const K = SHOW.includes('MEP') ? 'MEP' : SHOW[0]; // moneda de los montos de la composición
   const byType = {};
@@ -481,6 +481,7 @@ function posTable(app, c, all) {
       ${posCcySeg(all)}
       ${combined ? `<label class="chk small"><input type="checkbox" data-change="split" ${app.view.split ? 'checked' : ''}> Detallar por cartera</label>` : ''}
       <button class="ghost" data-act="settings-open" data-sec="distribucion" title="Elegir columnas">Columnas</button>
+      <button data-act="broker-import" title="Importar el estado de cuenta o los movimientos del broker">Importar</button>
       <button class="primary" data-act="tx-new">+ Agregar</button>
     </div>
     ${items.length || cashRows.length ? `<div class="tbl-wrap"><table>
@@ -506,6 +507,7 @@ function tabOperaciones(app, c) {
   return `<div class="card">
     <div class="card-head"><h2>Operaciones</h2><span class="muted small">${list.length}</span><span class="spacer"></span>
       <input id="txfilter" placeholder="Filtrar por ticker, cartera o nota" value="${esc(app.view.txFilter || '')}" data-change="tx-filter" style="width:240px">
+      <button data-act="broker-import">Importar del broker</button>
       <button data-act="export-csv" data-what="txs">Exportar CSV</button>
       <button class="primary" data-act="tx-new">+ Nueva operación</button></div>
     ${fees ? `<p class="small muted" style="margin-bottom:8px">Comisión efectiva promedio de estas operaciones: <b>${num(fees.pct, 3)}%</b> (${fees.n} operaciones con comisión).</p>` : ''}

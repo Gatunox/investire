@@ -1,0 +1,190 @@
+// Importación de PPI: archivos ficticios con el formato real (hojas, encabezados y textos).
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { xlsx, MOVES, STATEMENT } from './ppi-fixture.js';
+import { emptyState, cashBalance } from '../src/core/model.js';
+import { runLedger } from '../src/core/ledger.js';
+import { market, arBase, mergeArTwins } from '../src/core/quotes.js';
+import { readXlsx } from '../src/core/xlsx.js';
+import { parsePPI, cellNum, cellDate } from '../src/core/ppi.js';
+import { planMoves, applyMoves, planStatement, applyStatement, undoImport, reportedBalances, appBalance, squareCash, oversold, resolveSym } from '../src/core/importer.js';
+
+const close = (a, b, eps = 0.005) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
+const L = (list, ...syms) => syms.map((symbol) => [symbol, { symbol, list, c: 1 }]);
+beforeEach(() => {
+  market.arRaw = Object.fromEntries([...L('arg_cedears', 'NVDA', 'GOOGL', 'NFLX', 'V', 'KO'), ...L('arg_stocks', 'PAMP', 'PAMPD'),
+    ...L('arg_bonds', 'AL30', 'AL30D', 'AL30C'), ...L('arg_corp', 'YMCJO', 'YMCJD', 'YMCJC', 'VSCVO', 'VSCVD')]);
+  market.ts = 'x';
+});
+function setup() {
+  const s = emptyState();
+  s.portfolios.push({ id: 'p', name: 'PPI', kind: 'broker', country: 'AR', usd: 'MEP', ccys: ['ARS', 'MEP', 'CCL'] });
+  for (const ccy of ['ARS', 'MEP', 'CCL']) s.cash.push({ id: ccy, pid: 'p', ccy, amount: 0, label: ccy, date: '2026-01-01' });
+  return s;
+}
+const moves = async () => parsePPI(await readXlsx(xlsx(MOVES)));
+// sin las cotizaciones: el precio provisorio de un activo que ya estaba puede quedar
+const data = ({ quotes, ...s }) => s;
+const all = (plan) => plan.items.filter((x) => x.status === 'new').map((item) => ({ item }));
+const find = (list, d) => list.find((x) => x.desc.startsWith(d));
+
+test('ONs: el ticker en dólares pasa al de pesos, que es el que tiene precio', () => {
+  assert.equal(arBase('YMCJD'), 'YMCJO');
+  assert.equal(arBase('YMCJ'), 'YMCJO'); // guardado así por versiones anteriores
+  assert.equal(arBase('AL30D'), 'AL30');
+  assert.equal(arBase('PAMP'), 'PAMP');
+  const s = setup();
+  s.instruments['ON:YMCJ'] = { key: 'ON:YMCJ', type: 'ON', symbol: 'YMCJ' };
+  s.txs.push({ id: 'a', pid: 'p', key: 'ON:YMCJ', kind: 'BUY' });
+  assert.equal(mergeArTwins(s), true);
+  assert.equal(s.txs[0].key, 'ON:YMCJO');
+});
+
+test('celdas: números y fechas en cualquiera de sus formas', () => {
+  assert.equal(cellNum('1.662,32'), 1662.32);
+  assert.equal(cellNum('-0,02'), -0.02);
+  assert.equal(cellNum(-5.5), -5.5);
+  assert.equal(cellDate('24/12/2026'), '2026-12-24');
+  assert.equal(cellDate(46380), '2026-12-24');
+});
+
+test('Excel: rechaza lo que no es .xlsx', async () => {
+  await assert.rejects(readXlsx(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0]).buffer), /\.xls/);
+  await assert.rejects(readXlsx(new TextEncoder().encode('%PDF-1.7').buffer), /No es un archivo de Excel/);
+  assert.equal(parsePPI(await readXlsx(xlsx({ Hoja1: [['a', 'b'], [1, 2]] }))), null);
+});
+
+test('movimientos: interpreta cada concepto', async () => {
+  const p = await moves();
+  const go = find(p.items, 'COMPRA GOOGL');
+  assert.deepEqual([go.op, go.qty, go.unit, go.ccy, go.date], ['BUY', 28, 8555, 'ARS', '2026-12-18']);
+  close(go.fee, 1883.98);
+  const nf = find(p.items, 'VENTA NFLX');
+  assert.deepEqual([nf.op, nf.qty], ['SELL', 259]);
+  close(nf.fee, 4502.89);
+  close(find(p.items, 'COMPRA YMCJD').unit, 1.03); // cotiza cada 100
+  const nv = p.items.filter((x) => x.sym === 'NVDA');
+  assert.deepEqual(nv.map((x) => [x.ccy, x.sub]).sort(), [['ARS', 'FEE'], ['CCL', 'DIV'], ['MEP', 'FEE']]);
+  const ca = p.items.find((x) => x.op === 'CAUC');
+  assert.deepEqual([ca.qty, ca.back, ca.days], [6325985, 6329964.35, 1]);
+  assert.equal(p.internal, 2); // pase entre las dos cuentas CV7000
+  assert.equal(find(p.items, 'Algo raro').why, 'Concepto que la app no conoce');
+  assert.equal(p.names.GOOGL, 'Alphabet');
+  assert.deepEqual(reportedBalances(p, '2026-12-31'), { ARS: 3177.46, MEP: 4.82, CCL: 103.49 });
+});
+
+test('importar todo sobre la tenencia inicial: saldos, ONs cada 100 y vencimientos', async () => {
+  const s = setup();
+  const p = await moves();
+  for (const [key, type, symbol, qty] of [['CEDEAR:NFLX', 'CEDEAR', 'NFLX', 259], ['LETRA:S30N6', 'LETRA', 'S30N6', 1000]]) {
+    s.instruments[key] = { key, type, symbol, basis: type === 'LETRA' ? 100 : 1 };
+    s.txs.push({ id: key, pid: 'p', key, kind: 'BUY', initial: true, date: '2026-09-30', qty, price: 1, fee: 0, ccy: 'ARS' });
+  }
+  const plan = planMoves(s, 'p', p);
+  const before = structuredClone(s);
+  const chosen = all(plan);
+  const b = applyMoves(s, 'p', p, chosen, { file: 'x.xlsx' });
+  const sum = (c) => chosen.filter(({ item }) => item.ccy === c).reduce((a, { item }) => a + item.cash, 0);
+  for (const c of ['ARS', 'MEP', 'CCL']) close(cashBalance(s, s.cash.find((x) => x.id === c)), sum(c));
+  const pos = runLedger(s).positions;
+  assert.equal(pos.get('p|CEDEAR:NFLX').qty, 0);
+  assert.equal(pos.get('p|LETRA:S30N6').qty, 0); // vencida
+  const on = s.txs.find((t) => t.key === 'ON:YMCJO' && t.kind === 'BUY');
+  close(on.price, 103);
+  assert.equal(s.txs.find((t) => t.key === 'ON:VSCVO' && t.kind === 'INCOME' && t.ccy === 'CCL').sub, 'COUPON');
+  assert.deepEqual(oversold(s, 'p', ['CEDEAR:NFLX', 'BOND:AL30']), []);
+  // otra vez el mismo archivo: no entra nada
+  const again = planMoves(s, 'p', p);
+  assert.deepEqual([...new Set(again.items.map((x) => x.status))].sort(), ['review', 'same']);
+  assert.equal(again.appOnly.length, 0);
+  // y se deshace entero
+  undoImport(s, b.id);
+  assert.deepEqual(data(s), data(before));
+});
+
+test('lo cargado a mano: igual no entra, parecido es conflicto, y lo que falta en el archivo se avisa', async () => {
+  const s = setup();
+  const p = await moves();
+  const K = 'CEDEAR:GOOGL';
+  s.instruments[K] = { key: K, type: 'CEDEAR', symbol: 'GOOGL', basis: 1 };
+  s.instruments['CEDEAR:NVDA'] = { key: 'CEDEAR:NVDA', type: 'CEDEAR', symbol: 'NVDA', basis: 1 };
+  const t = (o) => ({ pid: 'p', fee: 0, note: '', ...o });
+  s.txs.push(
+    t({ id: 'mia', kind: 'BUY', key: K, date: '2026-12-17', qty: 28, price: 8555, fee: 1500, ccy: 'ARS', note: 'mi nota' }),
+    t({ id: 'div', kind: 'INCOME', sub: 'DIV', key: 'CEDEAR:NVDA', date: '2026-12-24', amount: 1.57, ccy: 'CCL' }),
+    t({ id: 'otra', kind: 'BUY', key: 'CEDEAR:NVDA', date: '2026-12-10', qty: 3, price: 10, ccy: 'ARS' }),
+  );
+  s.cashMoves.push({ id: 'dep', cashId: 'MEP', kind: 'IN', sub: 'DEPOSIT', date: '2026-12-11', amount: 1000 });
+  const plan = planMoves(s, 'p', p);
+  const go = find(plan.items, 'COMPRA GOOGL');
+  assert.equal(go.status, 'conflict');
+  assert.equal(go.match.ref.id, 'mia');
+  assert.equal(plan.items.find((x) => x.sub === 'DIV').status, 'same');
+  assert.equal(find(plan.items, 'Ingreso de Fondos').status, 'same');
+  assert.deepEqual(plan.appOnly.map((x) => x.ref.id), ['otra']);
+  // usar el del archivo: conserva id y nota; deshacer devuelve lo anterior
+  const before = structuredClone(s);
+  const b = applyMoves(s, 'p', p, [{ item: go, replace: true }]);
+  const now = s.txs.find((x) => x.id === 'mia');
+  assert.deepEqual([now.date, now.note], ['2026-12-18', 'mi nota']);
+  close(now.fee, 1883.98);
+  assert.equal(s.txs.length, 3);
+  undoImport(s, b.id);
+  assert.deepEqual(data(s), data(before));
+});
+
+test('dos compras iguales el mismo día no se confunden con una sola cargada', async () => {
+  const s = setup();
+  const p = await moves();
+  const go = find(p.items, 'COMPRA GOOGL');
+  p.items.push({ ...go, n: 999 });
+  applyMoves(s, 'p', p, [{ item: { ...go, inst: resolveSym(s, 'p', 'GOOGL') } }]);
+  const st = planMoves(s, 'p', p).items.filter((x) => x.sym === 'GOOGL' && x.op === 'BUY').map((x) => x.status);
+  assert.deepEqual(st.sort(), ['new', 'same']);
+});
+
+test('ventas sin la tenencia cargada se detectan; un ticker desconocido pide el tipo', async () => {
+  const s = setup();
+  const p = await moves();
+  const plan = planMoves(s, 'p', p);
+  applyMoves(s, 'p', p, all(plan));
+  assert.deepEqual(oversold(s, 'p', ['CEDEAR:NFLX']), [{ key: 'CEDEAR:NFLX', date: '2026-11-30', qty: 259 }]);
+  market.arRaw = {};
+  const s2 = setup();
+  assert.equal(planMoves(s2, 'p', p).items.find((x) => x.sym === 'NFLX').status, 'type');
+  assert.equal(planMoves(s2, 'p', p, { NFLX: 'CEDEAR' }).items.find((x) => x.sym === 'NFLX').status, 'new');
+});
+
+test('estado de cuenta: carga tenencias y saldos; los movimientos anteriores ya no entran', async () => {
+  const s = setup();
+  const st = parsePPI(await readXlsx(xlsx(STATEMENT)));
+  assert.equal(st.date, '2026-12-16');
+  assert.deepEqual(st.cash, { ARS: 3177.46, MEP: 4.82, CCL: 103.49 });
+  const plan = planStatement(s, 'p', st, st.date);
+  assert.deepEqual(plan.rows.map((r) => [r.inst.key, r.qty, r.ccy, r.status]), [
+    ['STOCK_AR:PAMP', 164, 'ARS', 'new'], ['CEDEAR:NVDA', 50, 'ARS', 'new'], ['ON:YMCJO', 405, 'MEP', 'new']]);
+  close(plan.rows[2].price, 103);
+  const before = structuredClone(s);
+  const b = applyStatement(s, 'p', st, [{ ...plan.rows[0], cost: 4000 }, plan.rows[1], plan.rows[2]], ['ARS', 'MEP', 'CCL'], { date: st.date });
+  assert.equal(s.txs[0].price, 4000);
+  close(appBalance(s, 'p', 'CCL', '2026-12-31'), 103.49);
+  const again = planStatement(s, 'p', st, st.date);
+  assert.ok([...again.rows, ...again.cash].every((r) => r.status === 'same'));
+  const p = await moves();
+  const mv = planMoves(s, 'p', p).items;
+  assert.ok(mv.every((x) => (x.status === 'before') === (x.date <= '2026-12-16')));
+  assert.ok(mv.some((x) => x.status === 'new'));
+  undoImport(s, b.id);
+  assert.deepEqual(data(s), data(before));
+});
+
+test('ajustar el saldo inicial deja la cuenta igual que el broker', async () => {
+  const s = setup();
+  const p = await moves();
+  const b = applyMoves(s, 'p', p, all(planMoves(s, 'p', p)));
+  const rep = reportedBalances(p, '2026-12-24');
+  squareCash(s, b, rep, '2026-12-24');
+  for (const [c, v] of Object.entries(rep)) close(appBalance(s, 'p', c, '2026-12-24'), v);
+  undoImport(s, b.id);
+  close(s.cash.find((c) => c.id === 'ARS').amount, 0);
+});

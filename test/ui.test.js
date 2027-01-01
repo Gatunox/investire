@@ -292,3 +292,53 @@ test('el ojo oculta los importes pero no los activos ni los porcentajes', async 
   await click('[data-act="values-toggle"]');
   assert.match(main(), /US\$ \d/);
 });
+
+test('importar del broker: elegir archivo, revisar, importar y deshacer', async () => {
+  const { xlsx, MOVES, STATEMENT } = await import('./ppi-fixture.js');
+  const ar = app.state.portfolios[0];
+  const choose = async (sheets) => {
+    const inp = $('#modal [name="file"]');
+    Object.defineProperty(inp, 'files', { value: [{ name: 'ppi.xlsx', arrayBuffer: async () => xlsx(sheets) }], configurable: true });
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
+    await tick(50);
+  };
+  const body = () => $('#imp').textContent.replace(/\s+/g, ' ');
+  const change = (el, v) => { if (typeof v === 'boolean') el.checked = v; else el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); };
+  await tab('posiciones');
+  await click('[data-act="broker-import"]'); // también está en Posiciones
+  $('#modal').close();
+  await tab('operaciones');
+  await click('[data-act="broker-import"]');
+  fill('pid', ar.id);
+  await choose({ Hoja1: [['nada']] });
+  assert.match(body(), /No reconozco el formato/);
+
+  const n = app.state.txs.length;
+  await choose(MOVES);
+  assert.match(body(), /Movimientos de PPI/);
+  assert.match(body(), /Control de saldos al 24\/12\/2026/);
+  assert.match(body(), /NFLX.*¿Qué tipo de activo es\?|¿Qué tipo de activo es\?.*NFLX/); // sin red no se sabe
+  // sólo diciembre
+  change($('#imp [data-month="2026-11"]'), false);
+  assert.doesNotMatch(body(), /NFLX/);
+  for (const el of $$('#imp [data-type]').map((x) => x.dataset.type)) change($(`#imp [data-type="${el}"]`), el === 'VSCVD' ? 'ON' : 'CEDEAR');
+  await submit();
+  assert.equal($('#modal').open, false, toastText());
+  const added = app.state.txs.slice(n);
+  assert.ok(added.length > 0 && added.every((t) => t.date.startsWith('2026-12')));
+
+  await click('[data-act="broker-import"]');
+  fill('pid', ar.id);
+  assert.match($('#imp').textContent, /ppi\.xlsx/);
+  await click('#imp [data-undo]');
+  $('#confirm [value="yes"]').click();
+  await tick(20);
+  if ($('#confirm').open) { $('#confirm').close('yes'); await tick(20); }
+  assert.equal(app.state.txs.length, n);
+
+  await choose(STATEMENT);
+  assert.match(body(), /Estado de cuenta de PPI/);
+  assert.equal($('#imp [name="stdate"]').value, '2026-12-16');
+  assert.match(body(), /PAMP/);
+  $('#modal').close();
+});

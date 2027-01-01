@@ -260,6 +260,7 @@ export function emptyState() {
     quotes: { fx: null, prices: {}, ts: null, log: [] },
     snapshots: {},
     yearEnd: {},
+    imports: [],             // archivos de brokers importados (para poder deshacerlos)
     selection: [],           // ids de carteras visibles; vacío = todas
   };
 }

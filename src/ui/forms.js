@@ -85,8 +85,8 @@ export function confirmDialog({ title = 'Confirmar', message, ok = 'Borrar', dan
   });
 }
 
-const opt = (v, l, sel) => `<option value="${esc(v)}" ${String(sel) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
-const pfOptions = (sel) => app.state.portfolios.filter((p) => !p.hidden || p.id === sel).map((p) => opt(p.id, p.name, sel)).join('');
+export const opt = (v, l, sel) => `<option value="${esc(v)}" ${String(sel) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
+export const pfOptions = (sel) => app.state.portfolios.filter((p) => !p.hidden || p.id === sel).map((p) => opt(p.id, p.name, sel)).join('');
 const ccyOptions = (sel) => ['ARS', 'MEP', 'CCL'].map((k) => opt(k, CCY_LABEL[k], sel)).join('');
 // Una cuenta agregada desde Efectivo suma su moneda a las de la cartera
 function addPfCcy(pid, ccy) {
@@ -107,13 +107,13 @@ const ccyLabel = (pf, k) => {
 };
 const cashCcyOptions = (sel) => CASH_CCYS.map((k) => opt(k, CCY_LABEL[k], sel)).join('');
 
-function defaultPid() {
+export function defaultPid() {
   const sel = app.pids();
   if (sel && sel.size === 1) return [...sel][0];
   return app.state.portfolios.find((p) => !p.hidden)?.id;
 }
 
-function fxFor(d) {
+export function fxFor(d) {
   const cur = app.fx();
   if (d === today() && cur) return { fx: { mep: cur.mep, ccl: cur.ccl }, src: 'TC actual' };
   const h = fxAt(d, app.state.settings.fxSide);

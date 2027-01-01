@@ -1,0 +1,290 @@
+// Importación de archivos de brokers: compara lo que trae el archivo con lo ya cargado en la
+// cartera, lo aplica y permite deshacerlo. No sabe de formatos: recibe lo que leyó cada lector (ppi.js).
+import { TYPES, CCYS, uid, instrumentKey, unitFactor, cashBalance, txCashAmount, daysBetween, today } from './model.js';
+import { market, arBase } from './quotes.js';
+import { runLedger, sortTxs } from './ledger.js';
+
+const NEAR = 7;       // días de diferencia para sospechar que es el mismo movimiento
+const EPS = 1e-6;
+export const AR_TYPES = ['CEDEAR', 'STOCK_AR', 'BOND', 'ON', 'LETRA', 'OTHER'];
+const LIST_TYPE = { arg_cedears: 'CEDEAR', arg_stocks: 'STOCK_AR', arg_bonds: 'BOND', arg_corp: 'ON', arg_notes: 'LETRA' };
+
+// Mismo título aunque el ticker sea el de otra moneda de pago (YMCJD / YMCJO)
+const stem = (s) => (/^[A-Z0-9]{4}[OCD]$/.test(s) ? s.slice(0, 4) : s);
+const sameSym = (a, b) => a === b || arBase(a) === arBase(b) || stem(a) === stem(b);
+
+// Instrumento que corresponde a un ticker del archivo: { key, type, symbol } (type null = no se sabe)
+export function resolveSym(state, pid, sym, { type = null, name = '' } = {}) {
+  const own = Object.values(state.instruments).filter((i) => AR_TYPES.includes(i.type) && sameSym(i.symbol, sym) && (!type || i.type === type));
+  const inst = own.find((i) => state.txs.some((t) => t.pid === pid && t.key === i.key)) || own[0];
+  if (inst) return { key: inst.key, type: inst.type, symbol: inst.symbol };
+  const symbol = arBase(sym);
+  const t = type || (/^[ST]\d\d[A-Z]\d$/.test(sym) ? 'LETRA' : LIST_TYPE[market.arRaw[symbol]?.list])
+    || (/^CEDEAR\b/i.test(name) ? 'CEDEAR' : /^ON\b/i.test(name) ? 'ON' : /^BONOS?\b/i.test(name) ? 'BOND' : /\bESCRIT\b/i.test(name) ? 'STOCK_AR' : null);
+  return { key: t && instrumentKey(t, symbol), type: t, symbol };
+}
+
+// ── comparación de movimientos ────────────────────────────────────────────
+// Cada movimiento del archivo queda en un estado:
+//   new       no está en la app
+//   same      ya está cargado igual
+//   conflict  hay uno parecido (match) que difiere en algo
+//   review    no se entiende del todo (why): sólo se puede importar como movimiento de efectivo
+//   before    anterior a la carga inicial, que ya lo incluye
+//   type      falta saber qué tipo de activo es
+// appOnly: lo que está en la app en ese período y no en el archivo.
+export function planMoves(state, pid, parsed, types = {}) {
+  const accs = new Map(state.cash.filter((c) => c.pid === pid).map((c) => [c.id, c]));
+  const pool = [
+    ...state.txs.filter((t) => t.pid === pid && state.instruments[t.key]).map((t) => {
+      const inst = state.instruments[t.key];
+      const cash = t.initial ? -t.qty * t.price * unitFactor(inst) : txCashAmount(state, t);
+      return { list: 'txs', ref: t, sym: inst.symbol, type: inst.type, ccy: t.ccy, date: t.date, cash };
+    }),
+    ...state.cashMoves.filter((m) => accs.has(m.cashId)).map((m) => ({ list: 'cashMoves', ref: m, ccy: accs.get(m.cashId).ccy, date: m.date, cash: (m.kind === 'OUT' ? -1 : 1) * m.amount })),
+  ];
+  const items = parsed.items.map((x) => (x.sym ? { ...x, inst: resolveSym(state, pid, x.sym, { type: types[x.sym], name: parsed.names[x.sym] }) } : { ...x }));
+
+  const related = (x, p) => {
+    const near = Math.abs(daysBetween(x.date, p.date)) <= NEAR;
+    if (!near) return false;
+    const t = p.ref;
+    if (x.op === 'CASH') return p.list === 'cashMoves' && p.ccy === x.ccy && Math.abs(p.cash - x.cash) < 0.005;
+    if (p.list !== 'txs') return false;
+    if (x.op === 'CAUC') return p.type === 'CAUCION' && t.kind === 'BUY' && Math.abs(t.qty - x.qty) < 0.005;
+    if (!sameSym(p.sym, x.sym)) return false;
+    if (x.op === 'MAT') return t.kind === 'SELL' || (t.kind === 'INCOME' && t.sub === 'MATURITY');
+    if (x.op === 'INC') return t.kind === 'INCOME' && (t.sub === 'FEE') === (x.sub === 'FEE') && (p.ccy === x.ccy || Math.abs(p.cash - x.cash) < 0.005);
+    return t.kind === x.op && (Math.abs(t.qty - x.qty) < EPS || p.date === x.date);
+  };
+  const exact = (x, p) => {
+    if (p.date !== x.date || p.ccy !== x.ccy || !related(x, p)) return false;
+    if (x.op === 'CAUC') return true;
+    if (x.qty && x.op !== 'MAT' && Math.abs(p.ref.qty - x.qty) > EPS) return false;
+    return Math.abs(p.cash - x.cash) <= Math.max(0.05, Math.abs(x.cash) * 1e-4) && (x.op !== 'INC' || Math.abs(p.cash - x.cash) < 0.005);
+  };
+  const used = new Set();
+  for (const x of items) {
+    const p = pool.find((q) => !used.has(q) && exact(x, q));
+    if (p) { used.add(p); x.status = 'same'; x.match = p; }
+  }
+  // parecidos: primero los más cercanos en fecha
+  const pairs = items.filter((x) => !x.status).flatMap((x) => pool.filter((p) => !used.has(p) && related(x, p))
+    .map((p) => ({ x, p, d: Math.abs(daysBetween(x.date, p.date)) + (p.ref.qty && x.qty && Math.abs(p.ref.qty - x.qty) > EPS ? 100 : 0) + (p.ccy !== x.ccy ? 50 : 0) })))
+    .sort((a, b) => a.d - b.d);
+  for (const { x, p } of pairs) {
+    if (x.status || used.has(p)) continue;
+    used.add(p);
+    x.match = p;
+    x.status = x.op === 'CAUC' ? 'same' : 'conflict';
+  }
+  const cut = state.portfolios.find((p) => p.id === pid)?.statementDate;
+  const initial = (x) => state.txs.some((t) => t.pid === pid && t.initial && t.date >= x.date && sameSym(state.instruments[t.key]?.symbol || '', x.sym));
+  for (const x of items) {
+    if (x.status) continue;
+    if ((cut && x.date <= cut) || (['BUY', 'SELL', 'MAT'].includes(x.op) && initial(x))) x.status = 'before';
+    else if (x.why) x.status = 'review';
+    else x.status = x.inst && !x.inst.type ? 'type' : 'new';
+  }
+  const dates = items.map((x) => x.date).sort();
+  const appOnly = pool.filter((p) => !used.has(p) && !p.ref.initial && p.date >= dates[0] && p.date <= dates.at(-1)
+    && !(p.type === 'CAUCION' && p.ref.kind === 'SELL'));
+  return { items, appOnly };
+}
+
+// Saldo que informa el broker a una fecha, por moneda (la CCL junta dos cuentas)
+export function reportedBalances(parsed, to) {
+  const out = {};
+  for (const rows of parsed.balances) {
+    const r = rows.find((x) => x.date <= to);
+    if (r && Number.isFinite(r.saldo)) out[r.ccy] = Math.round(((out[r.ccy] || 0) + r.saldo) * 100) / 100;
+  }
+  return out;
+}
+
+const account = (state, pid, ccy) => state.cash.find((c) => c.pid === pid && c.ccy === ccy);
+// saldo de la app a una fecha, por moneda
+export function appBalance(state, pid, ccy, to) {
+  const c = account(state, pid, ccy);
+  if (!c) return 0;
+  return cashBalance({ ...state, txs: state.txs.filter((t) => t.date <= to), cashMoves: state.cashMoves.filter((m) => m.date <= to) }, c);
+}
+
+// Activos que quedarían vendidos en descubierto al cierre de algún día: [{ key, date, qty }]
+export function oversold(state, pid, keys) {
+  const out = [];
+  for (const key of keys) {
+    const txs = sortTxs(state.txs.filter((t) => t.pid === pid && t.key === key && t.kind !== 'INCOME'));
+    let held = 0;
+    for (let i = 0; i < txs.length; i++) {
+      held += (txs[i].kind === 'BUY' ? 1 : -1) * Math.abs(txs[i].qty);
+      if (held < -EPS && txs[i + 1]?.date !== txs[i].date) { out.push({ key, date: txs[i].date, qty: -held }); break; }
+    }
+  }
+  return out;
+}
+
+// ── aplicar y deshacer ────────────────────────────────────────────────────
+function newBatch(state, pid, file, kind) {
+  const b = { id: uid(), date: today(), pid, file, kind, n: 0, ids: [], replaced: [], cash: [], accs: [], insts: [] };
+  state.imports.push(b);
+  return b;
+}
+function useAccount(state, b, ccy, date) {
+  let c = account(state, b.pid, ccy);
+  if (!c) {
+    c = { id: uid(), pid: b.pid, label: { ARS: 'Pesos', MEP: 'USD MEP', CCL: 'USD CCL' }[ccy], ccy, amount: 0, date };
+    state.cash.push(c);
+    b.accs.push(c.id);
+    const pf = state.portfolios.find((p) => p.id === b.pid);
+    if (pf.ccys && !pf.ccys.includes(ccy)) pf.ccys = [...pf.ccys, ccy];
+  }
+  return c;
+}
+function useInstrument(state, b, { key, type, symbol }, name, extra = {}) {
+  if (!state.instruments[key]) {
+    state.instruments[key] = { key, type, symbol, name: name || '', basis: TYPES[type].basis, ...extra };
+    b.insts.push(key);
+  }
+  return state.instruments[key];
+}
+// hasta que lleguen las cotizaciones, el precio es el del archivo
+function seedPrice(state, inst, price, ccy) {
+  if (price > 0 && !state.quotes.prices[inst.key]) state.quotes.prices[inst.key] = { price, ccy, ts: new Date().toISOString(), src: 'manual' };
+}
+function adjustCash(state, b, ccy, delta, date) {
+  const c = useAccount(state, b, ccy, date);
+  c.amount = Math.round(((Number(c.amount) || 0) + delta) * 100) / 100;
+  b.cash.push({ id: c.id, delta });
+}
+
+// chosen: [{ item, replace }] — replace: pisa el movimiento parecido que ya estaba.
+// fxOf(fecha) → { mep, ccl } | null. Devuelve el lote, que queda en state.imports.
+export function applyMoves(state, pid, parsed, chosen, { file = '', fxOf = () => null } = {}) {
+  const b = newBatch(state, pid, file, 'moves');
+  const rank = { BUY: 0, CAUC: 0, SELL: 2, MAT: 3 };
+  const list = [...chosen].sort((x, y) => (x.item.date < y.item.date ? -1 : x.item.date > y.item.date ? 1 : (rank[x.item.op] ?? 1) - (rank[y.item.op] ?? 1)));
+  for (const { item: x, replace } of list) {
+    const acc = useAccount(state, b, x.ccy, x.date);
+    const old = replace ? x.match : null;
+    const put = (where, rec) => {
+      if (old) {
+        // conserva el id (y la nota): los cobros agendados siguen apuntando a la misma operación
+        const i = state[where].findIndex((r) => r.id === old.ref.id);
+        b.replaced.push({ list: where, rec: state[where][i] });
+        state[where][i] = { ...rec, id: old.ref.id, note: old.ref.note || rec.note };
+      } else {
+        state[where].push({ id: uid(), ...rec });
+        b.ids.push(state[where].at(-1).id);
+      }
+    };
+    const move = (sub) => put('cashMoves', { cashId: acc.id, kind: x.cash < 0 ? 'OUT' : 'IN', sub, date: x.date, amount: Math.abs(x.cash), note: x.desc });
+    const tx = (key, date, rest) => put('txs', { pid, key, date, ccy: x.ccy, fx: fxOf(date), note: '', cashId: acc.id, ...rest });
+    b.n++;
+    if (x.op === 'CASH') { move(x.sub); continue; }
+    if (x.op === 'CAUC') {
+      const symbol = uid().toUpperCase();
+      const key = instrumentKey('CAUCION', symbol);
+      const tna = Math.round((x.back / x.qty - 1) * 365 / x.days * 1e4) / 100;
+      useInstrument(state, b, { key, type: 'CAUCION', symbol }, TYPES.CAUCION.label, { deposit: { tna, days: x.days, start: x.date }, quoteCcy: x.ccy });
+      tx(key, x.date, { kind: 'BUY', qty: x.qty, price: 1, fee: 0 });
+      tx(key, x.end, { kind: 'SELL', qty: x.qty, price: x.back / x.qty, fee: 0, note: 'Vencimiento' });
+      continue;
+    }
+    if (x.op === 'MAT') {
+      const held = runLedger(state, { pids: new Set([pid]), to: x.date }).positions.get(`${pid}|${x.inst.key}`)?.qty || 0;
+      const qty = old?.ref.kind === 'SELL' ? old.ref.qty : x.qty ? Math.min(x.qty, held) : held;
+      // sin la tenencia cargada no hay qué cerrar: entra sólo el efectivo
+      if (!(qty > EPS)) { if (!old) move('OTHER'); continue; }
+      const inst = state.instruments[x.inst.key];
+      tx(x.inst.key, x.date, { kind: 'SELL', qty, price: x.cash / (qty * unitFactor(inst)), fee: 0, note: 'Vencimiento' });
+      continue;
+    }
+    const inst = useInstrument(state, b, x.inst, parsed.names[x.sym]);
+    if (x.op === 'INC') {
+      const debt = TYPES[inst.type].basis === 100;
+      tx(inst.key, x.date, { kind: 'INCOME', sub: x.sub === 'COUPON' && !debt ? 'INTEREST' : x.sub, amount: Math.abs(x.cash), qty: 0, price: 0, fee: 0 });
+      continue;
+    }
+    const price = x.unit / unitFactor(inst);
+    tx(inst.key, x.date, { kind: x.op, qty: x.qty, price, fee: x.fee, feeMode: 'manual' });
+    seedPrice(state, inst, price, x.ccy);
+  }
+  return b;
+}
+
+// Corrige el saldo inicial de las cuentas para que cierren con el saldo del broker a esa fecha
+export function squareCash(state, b, targets, to) {
+  for (const [ccy, v] of Object.entries(targets)) {
+    const delta = v - appBalance(state, b.pid, ccy, to);
+    if (Math.abs(delta) >= 0.005) adjustCash(state, b, ccy, delta, to);
+  }
+}
+
+// ── estado de cuenta ──────────────────────────────────────────────────────
+// Compara tenencias y saldos con la cartera a esa fecha: new (no está), same o diff
+export function planStatement(state, pid, parsed, date, types = {}) {
+  const { positions } = runLedger(state, { pids: new Set([pid]), to: date });
+  const seen = new Set();
+  const rows = parsed.positions.map((p, n) => {
+    const inst = resolveSym(state, pid, p.sym, { type: types[p.sym] || p.type, name: p.name });
+    const held = positions.get(`${pid}|${inst.key}`)?.qty || 0;
+    seen.add(inst.key);
+    const price = inst.type ? p.unit / unitFactor({ type: inst.type, basis: TYPES[inst.type].basis }) : p.unit;
+    return { n, ...p, inst, held, price, status: !inst.type ? 'type' : Math.abs(held - p.qty) < EPS ? 'same' : Math.abs(held) < EPS ? 'new' : 'diff' };
+  });
+  const cash = CCYS.filter((k) => parsed.cash[k]).map((ccy) => {
+    const now = appBalance(state, pid, ccy, date);
+    const acc = account(state, pid, ccy);
+    const empty = !acc || (!Number(acc.amount) && !state.cashMoves.some((m) => m.cashId === acc.id) && !state.txs.some((t) => t.cashId === acc.id));
+    return { ccy, amount: parsed.cash[ccy], now, status: Math.abs(now - parsed.cash[ccy]) < 0.005 ? 'same' : empty ? 'new' : 'diff' };
+  });
+  const appOnly = [...positions.values()].filter((p) => Math.abs(p.qty) > EPS && !seen.has(p.key) && AR_TYPES.includes(state.instruments[p.key].type));
+  return { rows, cash, appOnly };
+}
+
+// rows: filas de planStatement (con `cost` si se cargó el precio de compra); ccys: saldos a cargar
+export function applyStatement(state, pid, parsed, rows, ccys, { date, file = '', fx = null } = {}) {
+  const pf = state.portfolios.find((p) => p.id === pid);
+  const fresh = !state.txs.some((t) => t.pid === pid);
+  const b = newBatch(state, pid, file, 'statement');
+  for (const r of rows) {
+    const inst = useInstrument(state, b, r.inst, r.name);
+    const id = uid();
+    state.txs.push({ id, pid, kind: 'BUY', key: inst.key, date, qty: r.qty, price: r.cost || r.price, fee: 0, ccy: r.ccy, fx, note: '', initial: true });
+    b.ids.push(id);
+    b.n++;
+    seedPrice(state, inst, r.price, r.ccy);
+  }
+  const targets = Object.fromEntries(ccys.map((k) => [k, parsed.cash[k]]));
+  squareCash(state, b, targets, date);
+  b.n += b.cash.length;
+  // los movimientos hasta esta fecha ya están incluidos en las tenencias
+  if (fresh && rows.length) { pf.statementDate = date; b.cut = true; }
+  return b;
+}
+
+export function undoImport(state, id) {
+  const b = state.imports.find((x) => x.id === id);
+  if (!b) return;
+  const ids = new Set(b.ids);
+  state.txs = state.txs.filter((t) => !ids.has(t.id));
+  state.cashMoves = state.cashMoves.filter((m) => !ids.has(m.id));
+  for (const { list, rec } of b.replaced) {
+    const i = state[list].findIndex((r) => r.id === rec.id);
+    if (i >= 0) state[list][i] = rec;
+  }
+  for (const { id: cid, delta } of b.cash) {
+    const c = state.cash.find((x) => x.id === cid);
+    if (c) c.amount = Math.round((c.amount - delta) * 100) / 100;
+  }
+  state.cash = state.cash.filter((c) => !(b.accs.includes(c.id) && Math.abs(c.amount) < 0.005
+    && !state.txs.some((t) => t.cashId === c.id) && !state.cashMoves.some((m) => m.cashId === c.id)));
+  for (const k of b.insts) {
+    if (state.txs.some((t) => t.key === k) || state.flows.some((f) => f.key === k)) continue;
+    delete state.instruments[k];
+    delete state.quotes.prices[k];
+  }
+  if (b.cut) delete state.portfolios.find((p) => p.id === b.pid)?.statementDate;
+  state.imports = state.imports.filter((x) => x.id !== id);
+}

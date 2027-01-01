@@ -9,6 +9,7 @@ import { exerciseTrade } from '../core/flows.js';
 import { fxAt } from '../core/quotes.js';
 import { parse, money } from './fmt.js';
 import { txForm, instForm, pfForm, cashForm, cashMoveForm, flowForm, receiveForm, yearEndForm, openModal, confirmDialog, pinForm } from './forms.js';
+import { importForm } from './import.js';
 import { label, defaultReportYear, pricesTable } from './views.js';
 
 function download(name, text, type) {
@@ -103,6 +104,10 @@ export const actions = {
   'tx-new'() {
     if (!app.state.portfolios.length) return pfForm(null);
     txForm(null);
+  },
+  'broker-import'() {
+    if (!app.state.portfolios.length) return pfForm(null);
+    importForm();
   },
   'tx-edit'(el) { txForm(app.state.txs.find((t) => t.id === el.dataset.id)); },
   async 'tx-del'(el) {
