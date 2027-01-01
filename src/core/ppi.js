@@ -3,7 +3,7 @@
 //                     y una hoja "Instrumentos" con el nombre de cada especie
 //   estado de cuenta  secciones MONEDAS, ACCIONES, CEDEARS, ONS… con sus tenencias
 
-const norm = (x) => String(x ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+export const norm = (x) => String(x ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
 
 // número de una celda: numérica, o texto con formato argentino (1.662,32)
 export function cellNum(x) {
@@ -30,7 +30,7 @@ function ccyOf(name) {
 }
 
 // fila de encabezados → { nombre: columna }
-const columns = (row) => Object.fromEntries(row.map((c, i) => [norm(c), i]).filter(([k]) => k));
+export const columns = (row) => Object.fromEntries(row.map((c, i) => [norm(c), i]).filter(([k]) => k));
 
 // { kind: 'moves' | 'statement', … } o null si no es un archivo de PPI
 export function parsePPI(sheets) {
@@ -76,7 +76,7 @@ function parseMoves(tables) {
   }
   const { list, internal } = dropInternal(pairCauciones(items));
   list.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  return { kind: 'moves', names, balances, internal, items: list.map((x, n) => ({ n, ...x })) };
+  return { broker: 'PPI', kind: 'moves', names, balances, internal, items: list.map((x, n) => ({ n, ...x })) };
 }
 
 // Qué es cada movimiento, según su descripción.
@@ -172,5 +172,5 @@ function parseStatement(rows) {
       unit: own ? own / qty : n('PRECIO'), ccy: own && ars / own > 1.5 ? 'MEP' : 'ARS',
     });
   }
-  return { kind: 'statement', date, positions, cash };
+  return { broker: 'PPI', kind: 'statement', date, positions, cash };
 }

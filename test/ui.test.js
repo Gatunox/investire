@@ -343,5 +343,15 @@ test('importar del broker: elegir archivo, revisar, importar y deshacer', async 
   assert.match(body(), /Estado de cuenta de PPI/);
   assert.equal($('#imp [name="stdate"]').value, '2026-12-16');
   assert.match(body(), /PAMP/);
+
+  const { ORDERS, HOLDINGS } = await import('./balanz-fixture.js');
+  await choose(ORDERS);
+  assert.match(body(), /Movimientos de Balanz/);
+  assert.match(body(), /Órdenes que no se importan 2/);
+  assert.doesNotMatch(body(), /PPI|Control de saldos|undefined|NaN/);
+  await choose(HOLDINGS);
+  assert.match(body(), /Estado de cuenta de Balanz/);
+  assert.doesNotMatch(body(), /PPI|Según Balanz.*Efectivo$|undefined|NaN/);
+  assert.equal($('#imp [data-cost="2"]').value, '13805,008');
   $('#modal').close();
 });

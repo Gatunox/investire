@@ -2,6 +2,7 @@
 import { TYPES, CCY_LABEL, FLOW_TYPES, CASH_CONCEPTS, today, unitFactor } from '../core/model.js';
 import { readXlsx } from '../core/xlsx.js';
 import { parsePPI } from '../core/ppi.js';
+import { parseBalanz } from '../core/balanz.js';
 import { AR_TYPES, planMoves, planStatement, applyMoves, applyStatement, undoImport, importedIds, reportedBalances, appBalance, squareCash, oversold } from '../core/importer.js';
 import { market, loadArLists, ensureFxHistory } from '../core/quotes.js';
 import { kindLabel } from '../core/ledger.js';
@@ -48,8 +49,9 @@ export function importForm() {
     parsed = null; error = ''; file = f.name;
     box.innerHTML = '<p class="muted">Leyendo…</p>';
     try {
-      parsed = parsePPI(await readXlsx(await f.arrayBuffer()));
-      if (!parsed) throw new Error('No reconozco el formato. Por ahora se pueden importar los movimientos y el estado de cuenta de PPI, en Excel');
+      const sheets = await readXlsx(await f.arrayBuffer());
+      parsed = parsePPI(sheets) || parseBalanz(sheets);
+      if (!parsed) throw new Error('No reconozco el formato. Por ahora se pueden importar los Excel de PPI (movimientos y estado de cuenta) y de Balanz (órdenes y Mis Instrumentos)');
       const src = app.state.settings.sources;
       if (app.state.settings.refresh !== 'manual') {
         // sin red también se puede importar: el tipo de activo y el TC se completan a mano o después
@@ -97,7 +99,7 @@ export function importForm() {
   const shown = (status) => plan.items.filter((x) => x.status === status && inMonth(x.date));
   const picked = (x) => (x.status === 'new' ? !ui.off.has(String(x.n)) : x.status === 'review' && ui.on.has(String(x.n)));
   const chosen = () => plan.items.filter((x) => inMonth(x.date)).flatMap((x) => {
-    const c = x.status === 'conflict' && ui.choice[x.n];
+    const c = x.status === 'conflict' && !(x.op === 'CAUC' && ui.choice[x.n] === 'replace') && ui.choice[x.n];
     return picked(x) || c === 'replace' || c === 'both' ? [{ item: x, replace: c === 'replace' }] : [];
   });
   // hasta dónde llega lo elegido: la última fila del archivo dentro de los meses marcados
@@ -135,15 +137,15 @@ export function importForm() {
   }
 
   const describe = (x) => ({
-    BUY: 'Compra', SELL: 'Venta', MAT: 'Vencimiento', CAUC: 'Caución colocadora',
+    BUY: 'Compra', SELL: 'Venta', MAT: 'Vencimiento', CAUC: x.close ? 'Cobro de caución' : 'Caución colocadora',
     INC: FLOW_TYPES[x.sub === 'COUPON' && x.inst?.type && TYPES[x.inst.type].basis !== 100 ? 'INTEREST' : x.sub],
     CASH: `${x.cash < 0 ? 'Egreso' : 'Ingreso'} · ${CASH_CONCEPTS[x.sub]}`,
   })[x.op];
   const fileRow = (x, lead, hint = x.why, tone = 'warn') => {
     const uf = x.inst?.type ? unitFactor({ type: x.inst.type, basis: TYPES[x.inst.type].basis }) : 1;
-    return `<tr><td>${lead}</td><td>${date(x.date)}</td><td>${esc(describe(x))}</td>
-      <td>${x.sym ? `<b>${esc(x.inst.symbol)}</b><span class="sub">${esc([x.inst.type && TYPES[x.inst.type].label, x.sym !== x.inst.symbol && `en PPI ${x.sym}`].filter(Boolean).join(' · '))}</span>` : `<span class="small muted">${esc(x.desc)}</span>`}${hint ? `<span class="sub ${tone}">${esc(hint)}</span>` : ''}</td>
-      <td class="n">${x.qty ? qty(x.qty) : ''}</td><td class="n">${x.unit ? money(x.unit / uf, x.ccy, 2) : ''}</td><td class="n">${x.fee ? money(x.fee, x.ccy, 2) : ''}</td>
+    return `<tr><td>${lead}</td><td>${date(x.close ? x.end : x.date)}</td><td>${esc(describe(x))}</td>
+      <td>${x.sym ? `<b>${esc(x.inst.symbol)}</b><span class="sub">${esc([x.inst.type && TYPES[x.inst.type].label, x.sym !== x.inst.symbol && `en ${parsed.broker} ${x.sym}`].filter(Boolean).join(' · '))}</span>` : `<span class="small muted">${esc(x.desc + (x.open ? ` · vence ${date(x.end)}` : ''))}</span>`}${hint ? `<span class="sub ${tone}">${esc(hint)}</span>` : ''}</td>
+      <td class="n">${x.qty ? qty(x.qty) : ''}</td><td class="n">${x.unit ? money(x.unit / uf, x.ccy, 2) : ''}</td><td class="n">${x.fee ? (x.feeMode ? '≈ ' : '') + money(x.fee, x.ccy, 2) : ''}</td>
       <td class="n">${money(x.cash, x.ccy, 2)}<span class="sub">${CCY_LABEL[x.ccy]}</span></td></tr>`;
   };
   // lo que ya está en la app; los datos que difieren del archivo (x) van resaltados
@@ -156,8 +158,8 @@ export function importForm() {
       <td>${tx ? `<b>${esc(label(app.state.instruments[t.key]))}</b>` : `<span class="small muted">${esc(t.note || '')}</span>`}</td>
       <td class="n">${t.qty ? diff(qty(t.qty), x?.qty && Math.abs(x.qty - t.qty) > 1e-6) : ''}</td>
       <td class="n">${t.qty ? diff(money(t.price, t.ccy, 2), x?.unit && Math.abs(x.unit / uf - t.price) > 0.005) : ''}</td>
-      <td class="n">${t.qty ? diff(money(Number(t.fee) || 0, t.ccy, 2), x && Math.abs((x.fee || 0) - (Number(t.fee) || 0)) > 0.005) : ''}</td>
-      <td class="n">${diff(money(p.cash, p.ccy, 2), x && Math.abs(x.cash - p.cash) >= 0.005)}<span class="sub">${diff(CCY_LABEL[p.ccy], x?.ccy !== p.ccy)}</span></td></tr>`;
+      <td class="n">${t.qty ? diff(money(Number(t.fee) || 0, t.ccy, 2), x && !x.feeMode && Math.abs((x.fee || 0) - (Number(t.fee) || 0)) > 0.005) : ''}</td>
+      <td class="n">${diff(money(p.cash, p.ccy, 2), x && !x.feeMode && x.op !== 'CAUC' && Math.abs(x.cash - p.cash) >= 0.005)}<span class="sub">${diff(CCY_LABEL[p.ccy], x?.ccy !== p.ccy)}</span></td></tr>`;
   };
   const table = (rows) => `<div class="tbl-wrap"><table><thead><tr><th></th><th>Fecha</th><th>Movimiento</th><th>Activo / detalle</th><th class="n">Cantidad</th><th class="n">Precio</th><th class="n">Comisión</th><th class="n">Importe</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   const fold = (title, n, body) => (n ? `<details class="imp-fold"><summary>${title} <span class="muted">${n}</span></summary>${body}</details>` : '');
@@ -172,8 +174,9 @@ export function importForm() {
     const only = plan.appOnly.filter((p) => inMonth(p.date));
     const sim = simulate();
     const off = sim.bal.filter((b) => Math.abs(b.v - b.app) >= 0.005);
-    const sel = (x) => `<select data-choice="${x.n}" aria-label="Qué hacer">${opt('keep', 'Dejar el mío', ui.choice[x.n])}${opt('replace', 'Usar el del archivo', ui.choice[x.n])}${opt('both', 'Son dos distintos', ui.choice[x.n])}</select>`;
-    box.innerHTML = `<p class="imp-sum"><b>Movimientos de PPI</b> · ${date(parsed.items.at(-1)?.date)} al ${date(parsed.items[0]?.date)}</p>
+    const sel = (x) => `<select data-choice="${x.n}" aria-label="Qué hacer">${opt('keep', 'Dejar el mío', ui.choice[x.n])}${x.op === 'CAUC' ? '' : opt('replace', 'Usar el del archivo', ui.choice[x.n])}${opt('both', 'Son dos distintos', ui.choice[x.n])}</select>`;
+    box.innerHTML = `<p class="imp-sum"><b>Movimientos de ${parsed.broker}</b> · ${date(parsed.items.at(-1)?.date)} al ${date(parsed.items[0]?.date)}</p>
+      ${parsed.broker === 'Balanz' ? '<p class="note">Las órdenes de Balanz no traen comisiones, cobros (dividendos, cupones) ni saldos. La comisión de cada compra o venta (≈) se estima con la que configuraste en la cartera, y las cauciones entran con el interés sin descontar el arancel: el saldo en efectivo puede quedar distinto del real.</p>' : ''}
       ${ms.length > 1 ? `<div class="toolbar"><span class="small muted">Qué meses importar:</span><label class="chk small"><input type="checkbox" data-month="all" ${ui.months ? '' : 'checked disabled'}> Todos</label>${ms.map((m) => `<label class="chk small"><input type="checkbox" data-month="${m}" ${inMonth(m) ? 'checked' : ''}> ${monthName(m)}</label>`).join('')}</div>` : ''}
       ${typePickers([...new Set(type.map((x) => x.sym))].map((s) => [s, parsed.names[s]]))}
       ${sim.short.length ? `<p class="note w">Estas ventas superan lo que tenés cargado: ${sim.short.map((o) => `<b>${esc(o.key.split(':')[1])}</b> (faltan ${qty(o.qty)} al ${date(o.date)})`).join(', ')}. Cargá antes la tenencia inicial o la compra, o desmarcá la venta.</p>` : ''}
@@ -185,15 +188,18 @@ export function importForm() {
       ${fold('Ya cargados: no se importan', same.length, table(same.map((x) => fileRow(x, '✓')).join('')))}
       ${fold('Anteriores a los registros de carga inicial, se asumen incluidos en dicha carga', before.length, `<p class="small muted">En la carga inicial pusiste cuánto tenías de cada activo a una fecha. Estos movimientos son de esa fecha o anteriores, así que esa cantidad ya los incluye: importarlos sería contarlos dos veces.</p>${table(before.map((x) => fileRow(x, '', x.by ? `Ya incluido en tu carga inicial del ${date(x.by.date)}: ${qty(x.by.qty)}` : `Ya incluido en el estado de cuenta del ${date(x.cut)}`, 'muted')).join(''))}`)}
       ${fold('Están en la app y no en el archivo', only.length, table(only.map((p) => appRow(p)).join('')))}
+      ${fold('Órdenes que no se importan', parsed.skipped?.filter((x) => inMonth(x.date)).length, `<ul class="list-plain">${(parsed.skipped || []).filter((x) => inMonth(x.date)).map((x) => `<li>${date(x.date)} · ${esc(x.desc)} <b>${esc(x.sym)}</b> <span class="muted small">${esc(x.skip)}</span></li>`).join('')}</ul>`)}
       ${parsed.internal ? `<p class="small muted">Se omiten ${parsed.internal} pases entre las dos cuentas de dólares CV7000: en la app son una sola cuenta (USD CCL).</p>` : ''}
       ${sim.bal.length ? `<h3>Control de saldos al ${date(sim.to)}</h3>
-        <div class="tbl-wrap"><table><thead><tr><th>Cuenta</th><th class="n">Según PPI</th><th class="n">En la app al importar</th><th class="n">Diferencia</th></tr></thead><tbody>
+        <div class="tbl-wrap"><table><thead><tr><th>Cuenta</th><th class="n">Según ${parsed.broker}</th><th class="n">En la app al importar</th><th class="n">Diferencia</th></tr></thead><tbody>
         ${sim.bal.map((b) => { const d = b.v - b.app; return `<tr><td>${CCY_LABEL[b.ccy]}</td><td class="n">${money(b.v, b.ccy, 2)}</td><td class="n">${money(b.app, b.ccy, 2)}</td><td class="n">${Math.abs(d) < 0.005 ? '<span class="pos">✓ coincide</span>' : `<b class="warn">${money(d, b.ccy, 2)}</b>`}</td></tr>`; }).join('')}</tbody></table></div>
-        ${off.length ? `<label class="chk small"><input type="checkbox" name="square" ${ui.square ? 'checked' : ''}> Corregir el saldo inicial de esas cuentas para que coincidan con PPI</label>` : ''}` : ''}`;
+        ${off.length ? `<label class="chk small"><input type="checkbox" name="square" ${ui.square ? 'checked' : ''}> Corregir el saldo inicial de esas cuentas para que coincidan con ${parsed.broker}</label>` : ''}` : ''}`;
     setSave(sim.n ? `Importar ${sim.n}` : 'Importar');
   }
 
   // ── estado de cuenta ──
+  // el precio de compra: el que escribió el usuario o el promedio del archivo
+  const cost = (r) => { const v = ui.cost[r.n] ?? r.avg; return v > 0 ? v : 0; };
   const stOn = (id, status) => (status === 'new' ? !ui.off.has(id) : status === 'diff' && ui.on.has(id));
   function drawStatement() {
     plan = planStatement(app.state, pid(), parsed, ui.date, ui.types);
@@ -201,21 +207,21 @@ export function importForm() {
     const type = plan.rows.filter((r) => r.status === 'type');
     const diff = plan.rows.filter((r) => r.status === 'diff');
     const n = plan.rows.filter((r) => r.status === 'new' && stOn('p' + r.n, r.status)).length + plan.cash.filter((c) => stOn('c' + c.ccy, c.status)).length;
-    box.innerHTML = `<p class="imp-sum"><b>Estado de cuenta de PPI</b></p>
+    box.innerHTML = `<p class="imp-sum"><b>Estado de cuenta de ${parsed.broker}</b></p>
       <div class="form"><label class="f">Fecha del informe<input type="date" name="stdate" value="${ui.date}">${parsed.date ? '' : '<span class="hint warn">No la encontré en el archivo: revisala</span>'}</label>
-      <p class="small muted s3">Carga las tenencias y los saldos a esa fecha. El informe no dice a cuánto compraste: si no completás el precio de compra se usa el del informe, y la ganancia se cuenta desde esa fecha.</p></div>
+      <p class="small muted s3">${parsed.broker === 'Balanz' ? 'Carga las tenencias a esa fecha, con tu precio promedio de compra. El archivo no trae el efectivo ni las cauciones: cargá el saldo de cada cuenta en Efectivo. Los fondos entran como "Otro", con precio manual.' : 'Carga las tenencias y los saldos a esa fecha. El informe no dice a cuánto compraste: si no completás el precio de compra se usa el del informe, y la ganancia se cuenta desde esa fecha.'}</p></div>
       ${typePickers(type.map((r) => [r.sym, r.name]))}
       <h3>Tenencias</h3>
-      <div class="tbl-wrap"><table><thead><tr><th></th><th>Activo</th><th class="n">Según PPI</th><th class="n">En la app</th><th class="n">Precio del informe</th><th class="n">Precio de compra</th></tr></thead><tbody>
-      ${plan.rows.map((r) => `<tr><td>${r.status === 'diff' ? '≠' : mark('p' + r.n, r.status)}</td><td><b>${esc(r.inst.symbol)}</b><span class="sub">${esc([r.inst.type && TYPES[r.inst.type].label, r.sym !== r.inst.symbol && `en PPI ${r.sym}`, r.name].filter(Boolean).join(' · '))}</span></td>
+      <div class="tbl-wrap"><table><thead><tr><th></th><th>Activo</th><th class="n">Según ${parsed.broker}</th><th class="n">En la app</th><th class="n">Precio del informe</th><th class="n">Precio de compra</th></tr></thead><tbody>
+      ${plan.rows.map((r) => `<tr><td>${r.status === 'diff' ? '≠' : mark('p' + r.n, r.status)}</td><td><b>${esc(r.inst.symbol)}</b><span class="sub">${esc([r.inst.type && TYPES[r.inst.type].label, r.sym !== r.inst.symbol && `en ${parsed.broker} ${r.sym}`, r.name].filter(Boolean).join(' · '))}</span></td>
         <td class="n">${qty(r.qty)}</td><td class="n">${r.status === 'diff' ? `<b class="warn">${qty(r.held)}</b>` : r.held ? qty(r.held) : '—'}</td>
         <td class="n">${money(r.price, r.ccy, 2)}<span class="sub">${CCY_LABEL[r.ccy]}${r.inst.type && TYPES[r.inst.type].basis === 100 ? ' · cada 100' : ''}</span></td>
-        <td class="n">${r.status === 'new' ? `<input class="n" data-cost="${r.n}" inputmode="decimal" placeholder="${esc(num(r.price, 2))}" value="${ui.cost[r.n] > 0 ? esc(String(ui.cost[r.n]).replace('.', ',')) : ''}" aria-label="Precio de compra">` : ''}</td></tr>`).join('')}</tbody></table></div>
+        <td class="n">${r.status === 'new' ? `<input class="n" data-cost="${r.n}" inputmode="decimal" placeholder="${esc(num(r.price, 2))}" value="${cost(r) ? esc(String(cost(r)).replace('.', ',')) : ''}" aria-label="Precio de compra">` : ''}</td></tr>`).join('')}</tbody></table></div>
       ${diff.length ? `<p class="note w">Las marcadas con ≠ ya están en la cartera con otra cantidad y no se tocan: falta o sobra alguna operación.</p>` : ''}
       ${fold('Están en la app y no en el informe', plan.appOnly.length, `<ul class="list-plain">${plan.appOnly.map((p) => `<li><b>${esc(label(app.state.instruments[p.key]))}</b> ${qty(p.qty)}</li>`).join('')}</ul>`)}
-      <h3>Efectivo</h3>
-      <div class="tbl-wrap"><table><thead><tr><th></th><th>Cuenta</th><th class="n">Según PPI</th><th class="n">En la app</th></tr></thead><tbody>
-      ${plan.cash.map((c) => `<tr><td>${mark('c' + c.ccy, c.status)}</td><td>${CCY_LABEL[c.ccy]}</td><td class="n">${money(c.amount, c.ccy, 2)}</td><td class="n">${c.status === 'diff' ? `<b class="warn">${money(c.now, c.ccy, 2)}</b>` : money(c.now, c.ccy, 2)}</td></tr>`).join('')}</tbody></table></div>
+      ${plan.cash.length ? `<h3>Efectivo</h3>
+      <div class="tbl-wrap"><table><thead><tr><th></th><th>Cuenta</th><th class="n">Según ${parsed.broker}</th><th class="n">En la app</th></tr></thead><tbody>
+      ${plan.cash.map((c) => `<tr><td>${mark('c' + c.ccy, c.status)}</td><td>${CCY_LABEL[c.ccy]}</td><td class="n">${money(c.amount, c.ccy, 2)}</td><td class="n">${c.status === 'diff' ? `<b class="warn">${money(c.now, c.ccy, 2)}</b>` : money(c.now, c.ccy, 2)}</td></tr>`).join('')}</tbody></table></div>` : ''}
       ${plan.cash.some((c) => c.status === 'diff') ? '<p class="small muted">Si marcás una cuenta con otro saldo, se corrige su saldo inicial para que coincida con el informe.</p>' : ''}`;
     setSave(n ? `Importar ${n}` : 'Importar');
   }
@@ -223,10 +229,10 @@ export function importForm() {
   function saveStatement() {
     const missing = plan.rows.find((r) => r.status === 'type');
     if (missing) throw new Error(`Elegí el tipo de activo de ${missing.sym}`);
-    const rows = plan.rows.filter((r) => r.status === 'new' && stOn('p' + r.n, r.status)).map((r) => ({ ...r, cost: ui.cost[r.n] > 0 ? ui.cost[r.n] : 0 }));
+    const rows = plan.rows.filter((r) => r.status === 'new' && stOn('p' + r.n, r.status)).map((r) => ({ ...r, cost: cost(r) }));
     const ccys = plan.cash.filter((c) => stOn('c' + c.ccy, c.status)).map((c) => c.ccy);
     if (!rows.length && !ccys.length) return null;
-    return applyStatement(app.state, pid(), parsed, rows, ccys, { date: ui.date, file, fx: fxOf(ui.date) });
+    return applyStatement(app.state, pid(), parsed, rows, ccys, { date: ui.date, file, fxOf });
   }
 
   // ── pantalla inicial ──
@@ -234,7 +240,7 @@ export function importForm() {
     plan = null;
     const list = app.state.imports.filter((b) => b.pid === pid()).reverse();
     box.innerHTML = `${error ? `<p class="note w">${esc(error)}</p>` : ''}
-      <p class="small muted">Por ahora lee los Excel de PPI: el <b>estado de cuenta</b>, para la carga inicial, y los <b>movimientos</b>, para las novedades. El archivo se lee en este navegador y no se envía a ningún lado. Antes de guardar vas a ver qué entra, qué ya estaba y qué difiere.</p>
+      <p class="small muted">Lee los Excel de PPI (<b>estado de cuenta</b> y <b>movimientos</b>) y de Balanz (<b>Mis Instrumentos</b> y <b>órdenes</b>): el primero es para la carga inicial y el segundo para las novedades. El archivo se lee en este navegador y no se envía a ningún lado. Antes de guardar vas a ver qué entra, qué ya estaba y qué difiere.</p>
       ${list.length ? `<h3>Importaciones de esta cartera</h3><ul class="list-plain">${list.map((b) => `<li><span>${date(b.date)}</span><span>${esc(b.file)} <span class="muted small">${plural(b.n, 'movimiento', 'movimientos')}</span></span><button type="button" data-undo="${b.id}" style="margin-left:auto">Deshacer</button></li>`).join('')}</ul>` : ''}`;
     setSave('Importar');
   }
