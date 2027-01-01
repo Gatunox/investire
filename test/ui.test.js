@@ -463,3 +463,26 @@ test('números escritos con cualquier separador', async () => {
   assert.equal(parse('0.125'), 0.125);
   assert.ok(Number.isNaN(parse('')));
 });
+
+test('ratio de un CEDEAR: sale de la tabla de BYMA y se corrige en la ficha del activo', async () => {
+  const pid = app.state.portfolios.find((p) => p.country === 'AR').id;
+  const keys = ['XLP', 'ABEV', 'NOEXISTE'].map((symbol) => {
+    const key = `CEDEAR:${symbol}`;
+    app.state.instruments[key] = { key, type: 'CEDEAR', symbol, name: '', basis: 1 };
+    app.state.txs.push({ id: `r-${symbol}`, pid, key, kind: 'BUY', date: '2026-12-01', qty: 32, price: 9000, fee: 0, ccy: 'ARS', fx: null, note: '' });
+    return key;
+  });
+  app.commit();
+  await tab('posiciones');
+  const row = (k) => `tr[data-act="inst-open"][data-key="${k}"]`;
+  assert.match($(row(keys[0])).textContent, /2 acc\. XLP \(16:1\)/);
+  assert.match($(row(keys[1])).textContent, /96 acc\. ABEV \(1:3\)/);
+  assert.match($(row(keys[2])).textContent, /sin ratio/);
+  await click(row(keys[2]));
+  fill('ratio', '8');
+  await submit();
+  assert.match($(row(keys[2])).textContent, /4 acc\. NOEXISTE \(8:1\)/);
+  app.state.txs = app.state.txs.filter((t) => !t.id.startsWith('r-'));
+  for (const k of keys) delete app.state.instruments[k];
+  app.commit();
+});

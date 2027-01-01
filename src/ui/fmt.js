@@ -60,6 +60,9 @@ export function ago(iso) {
   return `hace ${Math.round(s / 86400)} d`;
 }
 
+// ratio de un CEDEAR: 24:1, o 1:3 si cada CEDEAR son varias acciones
+export const ratioText = (r) => (r < 1 ? `1:${num(1 / r, 2).replace(/,00$/, '')}` : `${num(r, 2).replace(/,00$/, '')}:1`);
+
 export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }

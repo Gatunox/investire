@@ -125,15 +125,7 @@ export function pfTypes(state, pf) {
 
 export const GRAMS_PER_OZ = 31.1034768;
 
-// Ratios CEDEAR de referencia (CEDEARs por acción subyacente). Pueden cambiar
-// con splits: la app muestra además un ratio estimado con precios de mercado y
-// el usuario puede corregir cualquiera en el instrumento.
-export const CEDEAR_RATIOS = {
-  AAPL: 20, MSFT: 30, GOOGL: 58, AMZN: 144, META: 24, MELI: 120, KO: 5,
-  SPY: 60, QQQ: 20, GLD: 50, DIA: 20, IWM: 10, EEM: 5, BRKB: 22, JPM: 15, V: 18,
-  MA: 33, DIS: 12, BABA: 9, AMD: 10, XOM: 10, PFE: 4, MCD: 24, PG: 15,
-  JNJ: 15, NFLX: 48, WMT: 18,
-};
+export { CEDEAR_RATIOS } from './ratios.js';
 
 // Símbolo -> id de CoinGecko para las cripto más comunes.
 export const CRYPTO_IDS = {

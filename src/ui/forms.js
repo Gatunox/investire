@@ -8,7 +8,7 @@ import { runLedger, sortTxs, TX_KINDS, kindLabel } from '../core/ledger.js';
 import { estimateRatio, cedearRatio } from '../core/valuation.js';
 import { yearEndBasis } from '../core/report.js';
 import { expandFlows } from '../core/flows.js';
-import { num, qty, money, esc, parse, date } from './fmt.js';
+import { num, qty, money, esc, parse, date, ratioText } from './fmt.js';
 import { label } from './views.js';
 import { app, toast, refreshQuotes } from '../main.js';
 import { checkPin, setPin, removePin } from '../core/store.js';
@@ -342,7 +342,7 @@ function bindTxForm(f, existing, inst0, preset = {}) {
       const ref = CEDEAR_RATIOS[sym];
       const est = estimateRatio(sym, market.ar, market.us, app.fx());
       const off = ref && est && Math.abs(est / ref - 1) > 0.1;
-      $(f, '#ratiohint').innerHTML = [ref ? `referencia ${ref}:1` : '', est ? `mercado ≈ ${num(est, 1)}:1` : ''].filter(Boolean).join(' · ')
+      $(f, '#ratiohint').innerHTML = [ref ? `referencia ${ratioText(ref)}` : '', est ? `mercado ≈ ${num(est, 1)}:1` : ''].filter(Boolean).join(' · ')
         + (off ? ' <span class="warn">no coinciden: verificá en tu broker</span>' : '') || 'cargalo si lo sabés';
     }
     if (type === 'GOLD') {
@@ -601,7 +601,7 @@ export function instForm(key) {
     <label class="f">Nombre<input name="name" value="${esc(inst.name || '')}" placeholder="opcional"></label>
     <div class="f">Tipo<span class="ro">${esc(TYPES[inst.type].label)}</span></div>
     <div class="f">Clave<span class="ro">${esc(inst.key)}</span></div>
-    ${inst.type === 'CEDEAR' ? `<label class="f">Ratio (CEDEARs por acción)<input class="n" name="ratio" value="${inst.ratio || ''}" placeholder="${CEDEAR_RATIOS[inst.symbol] || ''}"><span class="hint">${CEDEAR_RATIOS[inst.symbol] ? `referencia ${CEDEAR_RATIOS[inst.symbol]}:1` : 'sin referencia'}${est ? ` · mercado ≈ ${num(est, 1)}:1` : ''}</span></label>` : ''}
+    ${inst.type === 'CEDEAR' ? `<label class="f">Ratio (CEDEARs por acción)<input class="n" name="ratio" value="${inst.ratio || ''}" placeholder="${CEDEAR_RATIOS[inst.symbol] ? fmtIn(CEDEAR_RATIOS[inst.symbol], 4) : ''}"><span class="hint">${CEDEAR_RATIOS[inst.symbol] ? `referencia ${ratioText(CEDEAR_RATIOS[inst.symbol])}` : 'sin referencia'}${est ? ` · mercado ≈ ${num(est, 1)}:1` : ''}</span></label>` : ''}
     ${inst.type === 'CRYPTO' ? `<label class="f">ID CoinGecko<input name="cg" value="${esc(inst.cgId || '')}" placeholder="${esc(cgId(inst))}"></label>` : ''}
     ${inst.type === 'GOLD' ? `<label class="f">Peso por pieza<input class="n" name="g_weight" value="${fmtIn(Number(g.weight), 4)}"></label>
       <label class="f">Unidad<select name="g_unit">${opt('g', 'gramos', g.unit)}${opt('oz', 'onzas troy', g.unit)}</select></label>

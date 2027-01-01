@@ -8,7 +8,7 @@ import { resolveCcy, ZERO, add } from '../core/fx.js';
 import { expandFlows, optionExpiries, expiredOptions, depositMaturities } from '../core/flows.js';
 import { buildReport } from '../core/report.js';
 import { effectiveFeePct } from '../core/fees.js';
-import { money, signed, pct, num, qty, cls, date, ago, esc, hideValues } from './fmt.js';
+import { money, signed, pct, num, qty, cls, date, ago, esc, ratioText, hideValues } from './fmt.js';
 import { VERSION, app as APP } from '../main.js';
 import { hasPin } from '../core/store.js';
 import { pfCcyName } from './forms.js';
@@ -343,7 +343,7 @@ function qtyCell(inst, q) {
     let r = cedearRatio(inst);
     const est = r ? null : estimateRatio(inst.symbol, market.ar, market.us, app_fx());
     if (!r && est) r = Math.round(est);
-    sub = est ? `≈ ${num(q / r, 2)} acc. ${esc(inst.symbol)} <span class="warn" title="Ratio estimado con precios de mercado: cargalo en el instrumento">(~${r}:1 estimado)</span>` : r ? `≈ ${num(q / r, 4).replace(/,?0+$/, "")} acc. ${esc(inst.symbol)} <span class="faint">(${num(r, r % 1 ? 2 : 0)}:1)</span>` : '<span class="warn">sin ratio</span>';
+    sub = est ? `≈ ${num(q / r, 2)} acc. ${esc(inst.symbol)} <span class="warn" title="Ratio estimado con precios de mercado: cargalo en el instrumento">(~${r}:1 estimado)</span>` : r ? `≈ ${num(q / r, 4).replace(/,?0+$/, "")} acc. ${esc(inst.symbol)} <span class="faint">(${ratioText(r)})</span>` : '<span class="warn">sin ratio</span>';
   } else if (inst.type === 'GOLD') sub = `${qty(q * goldFineOz(inst))} oz finas`;
   else if (inst.type === 'OPTION') sub = `${q < 0 ? 'vendida' : 'comprada'} · ×${inst.option.multiplier || 100}`;
   else if (isDeposit(inst) && inst.deposit) sub = `TNA ${num(inst.deposit.tna, 2)}% · ${inst.deposit.days} días`;
