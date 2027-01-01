@@ -74,10 +74,13 @@ function parseMoves(tables) {
     if (rows.length && rows[0].date < rows.at(-1).date) rows.reverse();
     balances.push(rows);
   }
-  const { list, internal } = dropInternal(pairCauciones(items));
+  const { list, internal } = dropInternal(pairCauciones(dropBlocks(items)));
   list.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   return { broker: 'PPI', kind: 'moves', names, balances, internal, items: list.map((x, n) => ({ n, ...x })) };
 }
+
+// el mismo fondo figura con dos nombres
+const FUND_ALIAS = { 'BALANZ AHORRO USD - CLASE A': 'BAL.AHUSD.A' };
 
 // Qué es cada movimiento, según su descripción.
 // op: BUY, SELL, INC (cobro o gasto de un activo), MAT (vencimiento), CASH (efectivo), CAUC
@@ -101,6 +104,14 @@ function readMove(desc, cash, qty, price) {
     if (/FINAL MATURITY/.test(d)) return { op: 'MAT', sym, qty };
     return { op: 'INC', sym, sub: /DIVIDENDO/.test(d) ? 'DIV' : /AMORTIZACION|PARTIAL/.test(d) ? 'AMORT' : 'COUPON' };
   }
+  m = d.match(/^LIQUIDACION DE (SUSCRIPCION|RESCATE) \/ \d+ \/ (.+)$/);
+  if (m && (m[1] === 'RESCATE') === cash > 0) {
+    // el precio de la cuotaparte sale del importe; sin la cantidad no se puede llevar la tenencia
+    if (!(qty > 0)) return { op: 'CASH', sub: 'OTHER', hintText: 'El archivo no trae la cantidad de cuotapartes: entra sólo el efectivo' };
+    return { op: cash > 0 ? 'SELL' : 'BUY', sym: FUND_ALIAS[m[2]] || m[2], qty, unit: Math.abs(cash) / qty, fee: 0, hint: 'OTHER' };
+  }
+  if (/^(DES)?BLOQUEO MONETARIO/.test(d)) return { ...review('Bloqueo o desbloqueo de fondos sin su contraparte en el archivo'), op: 'BLOCK' };
+  if (/^DEBITO\/CREDITO DE MONEDAS/.test(d)) return { op: 'CASH', sub: 'TRANSFER' };
   if (/^CAUCION COLOCADORA/.test(d) && cash < 0) return { ...review('Caución sin su liquidación en el archivo: no se sabe el plazo'), op: 'OPEN' };
   m = d.match(/^LIQUIDACION CAUCION COLOCADORA (\d+) DIA/);
   if (m && cash > 0) return { ...review('Liquidación de una caución que no está en el archivo'), op: 'CLOSE', days: Number(m[1]) };
@@ -110,6 +121,17 @@ function readMove(desc, cash, qty, price) {
   return review('Concepto que la app no conoce');
 }
 
+// PPI bloquea el efectivo de una suscripción hasta que liquida y después lo desbloquea: se anulan
+function dropBlocks(items) {
+  const gone = new Set();
+  for (const a of items.filter((x) => x.op === 'BLOCK' && x.cash < 0)) {
+    const b = items.find((x) => x.op === 'BLOCK' && !gone.has(x) && x.ccy === a.ccy && Math.abs(x.cash + a.cash) < 0.005
+      && Math.abs(Date.parse(x.date) - Date.parse(a.date)) <= 10 * 864e5);
+    if (b) gone.add(a).add(b);
+  }
+  return items.filter((x) => !gone.has(x)).map((x) => (x.op === 'BLOCK' ? { ...x, op: 'CASH' } : x));
+}
+
 // Cada liquidación de caución se junta con su colocación: un solo movimiento con plazo e interés.
 // Las que quedan sueltas se pueden importar sólo como movimiento de efectivo.
 function pairCauciones(items) {
@@ -117,7 +139,8 @@ function pairCauciones(items) {
   for (const c of items.filter((x) => x.op === 'CLOSE').sort((a, b) => (a.date < b.date ? -1 : 1))) {
     const o = items.filter((x) => x.op === 'OPEN' && !used.has(x) && x.ccy === c.ccy && x.date <= c.date
       && Date.parse(c.date) - Date.parse(x.date) <= (c.days + 5) * 864e5
-      && c.cash > -x.cash && (c.cash / -x.cash - 1) * 365 / c.days < 2)
+      // los días del concepto pueden no contar el fin de semana o feriado del medio
+      && c.cash > -x.cash && (c.cash / -x.cash - 1) * 365 / Math.max(c.days, (Date.parse(c.date) - Date.parse(x.date)) / 864e5) < 2)
       .sort((a, b) => (a.date === b.date ? a.cash - b.cash : a.date < b.date ? 1 : -1))[0];
     if (!o) continue;
     used.add(c).add(o);
@@ -139,7 +162,7 @@ function dropInternal(items) {
 }
 
 // ── Estado de cuenta ──────────────────────────────────────────────────────
-const SECTION_TYPES = [[/^ACCIONES/, 'STOCK_AR'], [/^CEDEAR/, 'CEDEAR'], [/^ONS?$|OBLIGACION/, 'ON'], [/LETRA|LECAP/, 'LETRA'], [/BONO|TITULOS PUBLICOS/, 'BOND']];
+const SECTION_TYPES = [[/^ACCIONES/, 'STOCK_AR'], [/^CEDEAR/, 'CEDEAR'], [/^ONS?$|OBLIGACION/, 'ON'], [/LETRA|LECAP/, 'LETRA'], [/BONO|TITULOS PUBLICOS/, 'BOND'], [/FONDO|FCI/, 'OTHER']];
 
 function parseStatement(rows) {
   const positions = [];

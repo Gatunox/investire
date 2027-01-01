@@ -348,3 +348,31 @@ test('PPI: las cuentas CV10000 y COM 7340 son USD MEP y sus pases se anulan', as
   assert.deepEqual(p.items.map((x) => [x.ccy, x.op, x.sub, x.sym]), [['MEP', 'INC', 'COUPON', 'AO28'], ['MEP', 'CASH', 'DEPOSIT', undefined]]);
   assert.deepEqual(reportedBalances(p, '2026-12-31'), { MEP: 17.04 });
 });
+
+test('PPI: fondos, bloqueos de suscripciones y débito/crédito de monedas', async () => {
+  const H = ['Fecha', 'Descripción', 'Cantidad', 'Precio', 'Importe', 'Saldo', 'Moneda'];
+  const row = (d, t, q, i) => [d, t, q, 0, i, 0, 'Dolar MEP'];
+  const p = parsePPI(await readXlsx(xlsx({ 'Dolar MEP': [H,
+    row('15/05/2026', 'Liquidación de Rescate / 1292311 / BAL.AHUSD.A', -80, 103),
+    row('17/03/2026', 'Liquidación de Suscripción / 1241543 / Balanz Ahorro USD - Clase A', 80, -100),
+    row('08/01/2026', 'Liquidación de Suscripción / 1330356 / Galileo Ahorro - Clase A', 0, -50),
+    row('11/11/2024', 'Liquidación de Suscripción / 869654 / BZ.RF USD.A', 10, -20),
+    row('11/11/2024', 'Desbloqueo Monetario por Liquidación de Suscripción / 869654 / BZ.RF USD.A', 0, 20),
+    row('08/11/2024', 'Bloqueo Monetario por Suscripción de FCI BZ.RF USD.A / Pendiente de Liquidación', 0, -20),
+    row('29/10/2024', 'Débito/Crédito de Monedas Nro. 137647 / 29/10/2024', 0, -7)] })));
+  assert.deepEqual(p.items.map((x) => [x.op, x.sym, x.why]), [['SELL', 'BAL.AHUSD.A', undefined], ['BUY', 'BAL.AHUSD.A', undefined],
+    ['CASH', undefined, undefined], ['BUY', 'BZ.RF USD.A', undefined], ['CASH', undefined, undefined]]);
+  const s = setup();
+  const plan = planMoves(s, 'p', p);
+  assert.ok(plan.items.every((x) => x.status === 'new' && (!x.inst || x.inst.type === 'OTHER')));
+  applyMoves(s, 'p', p, all(plan));
+  close(cashBalance(s, s.cash.find((c) => c.ccy === 'MEP')), 103 - 100 - 50 - 20 - 7);
+  assert.equal(runLedger(s).positions.get('p|OTHER:BAL.AHUSD.A').qty, 0);
+  assert.ok(planMoves(s, 'p', p).items.every((x) => x.status === 'same'));
+});
+
+test('caución de un fin de semana largo con tasa alta: se empareja por los días reales', async () => {
+  const H = ['Fecha', 'Descripción', 'Cantidad', 'Precio', 'Importe', 'Saldo', 'Moneda'];
+  const p = parsePPI(await readXlsx(xlsx({ Pesos: [H, ['28/07/2025', 'Liquidación caución colocadora 1 día', 0, 0, 100800, 0, 'Pesos'], ['25/07/2025', 'Caución colocadora', 0, 0, -100000, 0, 'Pesos']] })));
+  assert.deepEqual(p.items.map((x) => x.op), ['CAUC']);
+});
