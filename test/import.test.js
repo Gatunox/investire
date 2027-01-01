@@ -9,7 +9,7 @@ import { buildReport } from '../src/core/report.js';
 import { market, arBase, mergeArTwins } from '../src/core/quotes.js';
 import { readXlsx } from '../src/core/xlsx.js';
 import { parsePPI, cellNum, cellDate } from '../src/core/ppi.js';
-import { planMoves, applyMoves, planStatement, applyStatement, undoImport, reportedBalances, appBalance, squareCash, oversold, resolveSym, importedIds, planCosts, applyCosts } from '../src/core/importer.js';
+import { planMoves, applyMoves, planStatement, applyStatement, undoImport, reportedBalances, appBalance, squareCash, oversold, resolveSym, importedIds, planCosts, applyCosts, historyGaps } from '../src/core/importer.js';
 
 const close = (a, b, eps = 0.005) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 const L = (list, ...syms) => syms.map((symbol) => [symbol, { symbol, list, c: 1 }]);
@@ -288,4 +288,50 @@ test('precio promedio: operaciones que no cierran, otra moneda sin TC y archivos
   // sin TC pero en la misma moneda: el precio sale igual
   const r = costCase(30, [['BUY', '2026-10-01', 30, 2000]]).plan()[0];
   assert.deepEqual([r.price, r.fx.mep], [2000, 1600]);
+});
+
+test('movimientos solos: avisa si no empiezan desde el inicio, y no molesta si ya hay historia', async () => {
+  const s = setup();
+  const p = await moves();
+  const gaps = (st, q = p) => historyGaps(st, 'p', q, planMoves(st, 'p', q).items);
+  const g = gaps(s);
+  close(g.balances.MEP, 22.67); // 424,09 − 401,42
+  assert.ok(g.syms.includes('NVDA') && g.syms.includes('S30N6') && !g.syms.includes('GOOGL'));
+  s.cashMoves.push({ id: 'a', cashId: 'ARS', kind: 'IN', sub: 'DEPOSIT', date: '2026-01-02', amount: 1 });
+  assert.equal(gaps(s), null);
+  // desde cero: el primer saldo es el primer importe
+  const H = ['Fecha', 'Descripción', 'Cantidad', 'Precio', 'Importe', 'Saldo', 'Moneda'];
+  const full = parsePPI(await readXlsx(xlsx({ Pesos: [H, ['02/03/2026', 'COMPRA NVDA', 10, 90, -900, 100, 'Pesos'], ['02/03/2026', 'Ingreso de Fondos', 0, 0, 1000, 1000, 'Pesos']] })));
+  assert.equal(gaps(setup(), full), null);
+});
+
+test('estado de cuenta después de los movimientos: suma lo que falta antes de ellos', () => {
+  const s = setup();
+  const K = 'CEDEAR:NVDA';
+  s.instruments[K] = { key: K, type: 'CEDEAR', symbol: 'NVDA', basis: 1 };
+  const t = (id, kind, date, qty, price) => ({ id, pid: 'p', key: K, kind, date, qty, price, fee: 0, ccy: 'ARS', fx: null, note: '' });
+  s.txs.push(t('a', 'BUY', '2026-10-01', 30, 2000), t('b', 'SELL', '2026-11-01', 10, 2500));
+  const st = (avg) => ({ positions: [{ sym: 'NVDA', name: '', qty: 90, type: 'CEDEAR', unit: 2600, ccy: 'ARS', avg }], cash: {} });
+  const before = structuredClone(s);
+  const [r] = planStatement(s, 'p', st(), '2026-12-16').rows;
+  assert.deepEqual([r.status, r.held, r.add, r.start, r.avg], ['short', 20, 70, '2026-09-30', 0]);
+  const b = applyStatement(s, 'p', st(), [r], [], { date: '2026-12-16' });
+  const pos = () => runLedger(s).positions.get(`p|${K}`);
+  assert.equal(pos().qty, 90);
+  assert.equal(pos().noCost.length, 1);
+  s.txs.find((x) => x.initial).price = 1000;
+  close(pos().basis.ARS / 90, (70 * 1000 + 30 * 2000) / 100); // la venta no cambia el promedio
+  assert.equal(planStatement(s, 'p', st(), '2026-12-16').rows[0].status, 'same');
+  // un archivo más viejo, importado después, completa el precio de esas 70
+  s.txs.find((x) => x.initial).price = null;
+  const old = { names: {}, balances: [], items: [{ n: 0, op: 'BUY', date: '2026-03-01', sym: 'NVDA', qty: 70, unit: 900, fee: 0, ccy: 'ARS', desc: 'x', cash: -63000 }] };
+  const [c] = planCosts(s, 'p', old, planMoves(s, 'p', old).items);
+  assert.deepEqual([c.status, c.price], ['full', 900]);
+  undoImport(s, b.id);
+  assert.deepEqual(data(s), data(before));
+  // con el promedio total informado (Balanz), se despeja el de las que faltan
+  close(planStatement(s, 'p', st(1300), '2026-12-16').rows[0].avg, 1000);
+  // con carga inicial previa la diferencia es otra cosa: no se toca
+  s.txs.unshift({ ...t('i', 'BUY', '2026-09-01', 5, 1), initial: true });
+  assert.equal(planStatement(s, 'p', st(), '2026-12-16').rows[0].status, 'diff');
 });

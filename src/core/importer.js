@@ -195,6 +195,25 @@ export function reportedBalances(parsed, to) {
   return out;
 }
 
+// Señales de que los movimientos no empiezan desde el inicio de la cuenta, cuando la cartera no tiene nada
+// anterior: { balances: saldo previo por moneda, syms: cobros de activos sin su compra } o null
+export function historyGaps(state, pid, parsed, items) {
+  const from = items.map((x) => x.date).sort()[0];
+  const accs = new Set(state.cash.filter((c) => c.pid === pid).map((c) => c.id));
+  if (state.txs.some((t) => t.pid === pid && (t.initial || t.date < from)) || state.cashMoves.some((m) => accs.has(m.cashId) && m.date < from)) return null;
+  const balances = {};
+  for (const rows of parsed.balances) {
+    // el orden dentro del primer día no es seguro: alcanza con que alguna fila arranque de cero
+    const first = rows.filter((r) => r.date === rows.at(-1).date && Number.isFinite(r.saldo));
+    if (!first.length || first.some((r) => Math.abs(r.saldo - r.cash) < 0.005)) continue;
+    const r = first.at(-1);
+    balances[r.ccy] = (balances[r.ccy] || 0) + r.saldo - r.cash;
+  }
+  const syms = [...new Set(items.filter((x) => (x.op === 'INC' || x.op === 'MAT')
+    && !items.some((y) => y.op === 'BUY' && y.date <= x.date && sameSym(y.sym, x.sym))).map((x) => x.inst.symbol))];
+  return Object.keys(balances).length || syms.length ? { balances, syms } : null;
+}
+
 const account = (state, pid, ccy) => state.cash.find((c) => c.pid === pid && c.ccy === ccy);
 // saldo de la app a una fecha, por moneda
 export function appBalance(state, pid, ccy, to) {
@@ -317,7 +336,19 @@ export function squareCash(state, b, targets, to) {
 }
 
 // ── estado de cuenta ──────────────────────────────────────────────────────
-// Compara tenencias y saldos con la cartera a esa fecha: new (no está), same o diff
+// Precio de las unidades que ya había antes de las operaciones cargadas para que el promedio final sea
+// `avg`. El costo final es lineal en ese precio: alcanza con probar con 0 y con 1.
+function openingPrice(state, pid, inst, { qty, start, date, total, avg, ccy }) {
+  const cost = (price) => runLedger({
+    instruments: { [inst.key]: inst },
+    txs: [{ pid, key: inst.key, kind: 'BUY', date: start, qty, price, fee: 0, ccy }, ...state.txs.filter((t) => t.pid === pid && t.key === inst.key)],
+  }, { to: date }).positions.get(`${pid}|${inst.key}`).basis[ccy];
+  const c0 = cost(0), p = (avg * total * unitFactor(inst) - c0) / (cost(1) - c0);
+  return p > 0 && Number.isFinite(p) ? p : 0;
+}
+
+// Compara tenencias y saldos con la cartera a esa fecha: new (no está), same, short (hay movimientos
+// cargados pero falta lo que ya se tenía antes de ellos) o diff. add: cuánto sumar, con fecha start
 export function planStatement(state, pid, parsed, date, types = {}) {
   const { positions } = runLedger(state, { pids: new Set([pid]), to: date });
   const seen = new Set();
@@ -327,7 +358,13 @@ export function planStatement(state, pid, parsed, date, types = {}) {
     seen.add(inst.key);
     const shown = (v) => roundTo(inst.type ? v / factorOf(inst.type) : v, parsed.decimals, inst.type);
     const near = Math.abs(held - p.qty) < (parsed.decimals ? 10 ** -parsed.decimals : EPS);
-    return { n, ...p, inst, held, price: shown(p.unit), avg: p.avg ? shown(p.avg) : 0, status: !inst.type ? 'type' : near ? 'same' : Math.abs(held) < EPS ? 'new' : 'diff' };
+    const txs = state.txs.filter((t) => t.pid === pid && t.key === inst.key);
+    const status = !inst.type ? 'type' : near ? 'same' : Math.abs(held) < EPS ? 'new' : held < p.qty && !txs.some((t) => t.initial) ? 'short' : 'diff';
+    const first = txs.map((t) => t.date).sort()[0];
+    const add = p.qty - held, start = first && first <= date ? addDays(first, -1) : date;
+    let avg = p.avg ? shown(p.avg) : 0;
+    if (avg && start !== date && (status === 'new' || status === 'short')) avg = shown(openingPrice(state, pid, state.instruments[inst.key], { qty: add, start, date, total: p.qty, avg, ccy: p.ccy }) * factorOf(inst.type));
+    return { n, ...p, inst, held, add, start, price: shown(p.unit), avg, status };
   });
   const cash = CCYS.filter((k) => parsed.cash[k]).map((ccy) => {
     const now = appBalance(state, pid, ccy, date);
@@ -348,8 +385,8 @@ export function applyStatement(state, pid, parsed, rows, ccys, { date, file = ''
     const inst = useInstrument(state, b, r.inst, r.name);
     const id = uid();
     // con la antigüedad promedio, el costo en dólares sale del TC de cuando se compró
-    const fx = fxOf(r.days ? addDays(date, -r.days) : date);
-    state.txs.push({ id, pid, kind: 'BUY', key: inst.key, date, qty: r.qty, price: r.cost || null, fee: 0, ccy: r.ccy, fx, note: '', initial: true });
+    const fx = fxOf(r.days && r.start === date ? addDays(date, -r.days) : r.start);
+    state.txs.push({ id, pid, kind: 'BUY', key: inst.key, date: r.start, qty: r.add, price: r.cost || null, fee: 0, ccy: r.ccy, fx, note: '', initial: true });
     b.ids.push(id);
     b.n++;
     seedPrice(state, inst, r.price, r.ccy);

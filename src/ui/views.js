@@ -405,7 +405,7 @@ function costCell(s, x) {
   if (x.noCost.length > 1) return '<td class="n"><span class="badge warn" title="Hay más de una carga sin precio de compra: tocá la fila para editarlas">falta</span></td>';
   const t = s.txs.find((y) => y.id === x.noCost[0]);
   const per = TYPES[x.inst.type].basis === 100 ? ' c/100' : '';
-  return `<td class="n"><input id="cost-${t.id}" class="n cost-in" inputmode="decimal" data-act="pe-noop" data-id="${t.id}" placeholder="falta" aria-label="Precio de compra de ${esc(label(x.inst))}"><span class="sub">${CCY_LABEL[t.ccy]}${per}</span></td>`;
+  return `<td class="n"><input id="cost-${t.id}" class="n cost-in" inputmode="decimal" data-act="pe-noop" data-id="${t.id}" placeholder="falta" aria-label="Precio de compra de ${esc(label(x.inst))}"><span class="sub">${CCY_LABEL[t.ccy]}${per}${Math.abs(t.qty - x.qty) > 1e-6 ? `<br><span class="warn" title="El resto ya tiene precio: el promedio los combina">sólo las ${qty(t.qty)} de la carga inicial</span>` : ''}</span></td>`;
 }
 
 function posTable(app, c, all) {

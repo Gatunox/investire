@@ -67,7 +67,7 @@ function parseMoves(tables) {
       const cell = at(r, 'MONEDA') || t.name;
       const ccy = ccyOf(cell);
       if (!ccy) throw new Error(`No reconozco la moneda "${cell}" de la hoja ${t.name}`);
-      rows.push({ date, ccy, saldo: cellNum(at(r, 'SALDO')) });
+      rows.push({ date, ccy, cash, saldo: cellNum(at(r, 'SALDO')) });
       if (cash) items.push({ sheet: t.name, date, desc, ccy, cash, ...readMove(desc, cash, Math.abs(cellNum(at(r, 'CANTIDAD')) || 0), cellNum(at(r, 'PRECIO')) || 0) });
     }
     // lo más nuevo primero
