@@ -2,7 +2,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { xlsx } from './ppi-fixture.js';
-import { ORDERS, HOLDINGS } from './balanz-fixture.js';
+import { ORDERS, HOLDINGS, MOVES } from './balanz-fixture.js';
 import { emptyState, cashBalance, FEE_PRESETS } from '../src/core/model.js';
 import { runLedger } from '../src/core/ledger.js';
 import { market } from '../src/core/quotes.js';
@@ -145,4 +145,58 @@ test('borrar todas las operaciones de un estado de cuenta permite volver a impor
   removeTxs(s, new Set(ids));
   assert.equal(s.portfolios[0].statementDate, undefined);
   assert.ok(planMoves(s, 'p', await read(ORDERS)).items.every((x) => x.status !== 'before'));
+});
+
+test('movimientos: comisión real, cauciones en un solo movimiento, cobros y gastos', async () => {
+  const s = setup();
+  assert.equal(parsePPI(await readXlsx(xlsx(MOVES))), null);
+  const p = await read({ movimientos: [['b', ...MOVES.movimientos[0].slice(1)], ...MOVES.movimientos.slice(1)] });
+  const plan = planMoves(s, 'p', p);
+  assert.deepEqual(plan.items.map((x) => [x.date.slice(5), x.op, x.sub, x.ccy, x.status]), [
+    ['12-30', 'CASH', 'DEPOSIT', 'ARS', 'new'], ['12-24', 'INC', 'DIV', 'CCL', 'new'], ['12-24', 'INC', 'FEE', 'ARS', 'new'],
+    ['12-23', 'BUY', undefined, 'ARS', 'new'], ['12-23', 'CAUC', undefined, 'ARS', 'new'], ['12-22', 'CAUC', undefined, 'ARS', 'new'],
+    ['12-10', 'CASH', 'WITHDRAW', 'ARS', 'new'], ['12-09', 'CASH', 'OTHER', 'ARS', 'review'],
+    ['10-16', 'BUY', undefined, 'ARS', 'new'], ['10-14', 'SELL', undefined, 'ARS', 'new']]);
+  const [xlu, bond, qqq] = ['XLU', 'TZXD8', 'QQQ'].map((k) => by(plan.items, k));
+  assert.equal(xlu.unit, 5085.123);
+  close(xlu.fee, 356.9);
+  close(bond.unit, 0.89, 1e-9);
+  close(bond.fee, 31.15);
+  close(qqq.fee, 1180);
+  assert.deepEqual(plan.items.filter((x) => x.op === 'CAUC').map((x) => [x.qty, x.back, x.end]), [[500000, 501500.25, '2026-12-28'], [500000, 500250, '2026-12-23']]);
+  const b = applyMoves(s, 'p', p, fresh(plan));
+  // el efectivo termina en la suma de los importes del archivo
+  const sum = (m) => MOVES.movimientos.slice(1).filter((r) => r[7] === m && !/raro/.test(r[0])).reduce((a, r) => a + r[8], 0);
+  close(cashBalance(s, s.cash[0]), sum('Pesos'));
+  close(cashBalance(s, s.cash[2]), 1.25);
+  const again = planMoves(s, 'p', p);
+  assert.deepEqual(again.items.filter((x) => x.status !== 'same').map((x) => x.status), ['review']);
+  assert.equal(again.appOnly.length, 0);
+  undoImport(s, b.id);
+  assert.equal(s.txs.length, 0);
+});
+
+test('movimientos después de las órdenes: no duplica, y se puede pasar a la comisión real', async () => {
+  const s = setup();
+  const o = await read(ORDERS), m = await read(MOVES);
+  applyMoves(s, 'p', o, fresh(planMoves(s, 'p', o)));
+  const plan = planMoves(s, 'p', m);
+  assert.ok(plan.items.filter((x) => ['BUY', 'SELL', 'CAUC'].includes(x.op)).every((x) => ['same', 'conflict'].includes(x.status)));
+  const x = by(plan.items, 'XLU');
+  if (x.status === 'conflict') applyMoves(s, 'p', m, [{ item: x, replace: true }]);
+  // y al revés: con los movimientos cargados, las órdenes ya están
+  const t = setup();
+  applyMoves(t, 'p', m, fresh(planMoves(t, 'p', m)));
+  const back = planMoves(t, 'p', o).items.filter((y) => y.date > '2026-12-01');
+  assert.ok(back.every((y) => y.status === 'same'), JSON.stringify(back.map((y) => y.status)));
+});
+
+test('movimientos sin signo: se deducen las operaciones y el resto va a revisar', async () => {
+  const s = setup();
+  const p = await read({ movimientos: MOVES.movimientos.map((r, i) => (i ? [...r.slice(0, 8), Math.abs(r[8])] : r)) });
+  const items = planMoves(s, 'p', p).items;
+  assert.ok(by(items, 'XLU').cash < 0);
+  assert.equal(items.filter((x) => x.op === 'CAUC').length, 2);
+  assert.equal(items.find((x) => x.sub === 'WITHDRAW').cash, -7000);
+  assert.equal(items.filter((x) => x.status === 'review').length, 3);
 });

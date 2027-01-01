@@ -40,6 +40,12 @@ function complete(state, pid, parsed, x) {
   if (x.op === 'CAUC') {
     x.open = x.end > today();
     x.cash = x.open ? -x.qty : x.back - x.qty;
+  } else if (x.unit && parsed.fees) {
+    // el importe ya tiene la comisión: es lo que no explica la cantidad por el precio
+    const uf = x.inst.type ? factorOf(x.inst.type) : 1, abs = Math.abs(x.cash);
+    x.unit = roundTo(x.unit / uf, parsed.decimals, x.inst.type) * uf;
+    const fee = x.op === 'BUY' ? abs - x.qty * x.unit : x.qty * x.unit - abs;
+    Object.assign(x, fee < 0 ? { unit: abs / x.qty, fee: 0 } : { fee: Math.round(fee * 1e6) / 1e6 });
   } else if (x.unit && !Number.isFinite(x.cash)) {
     const uf = x.inst.type ? factorOf(x.inst.type) : 1;
     x.unit = roundTo(x.unit / uf, parsed.decimals, x.inst.type) * uf;

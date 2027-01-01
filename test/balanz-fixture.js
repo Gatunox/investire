@@ -24,3 +24,22 @@ export const HOLDINGS = {
     row('XLU', 'Cedears', 'CEDEAR UTILITIES SELECT SECTOR SPDR FUND', 20, 5000, 10, 4566.40741564, 278.67, 'Dólares'),
     row('ESTRA3A', 'Fondos', 'Latam Clase A', 37.123456, 1.072273, 6.61, 1.078502, 112, 'Dólares')],
 };
+
+// "Movimientos": el primer encabezado puede venir con otro nombre
+const MH = ['Descripcion', 'Ticker', 'Tipo de Instrumento', 'Concertacion', 'Cantidad', 'Precio', 'Liquidacion', 'Moneda', 'Importe'];
+const mv = (desc, date, cash, { t = null, k = null, q = 0, p = -1, end = date, m = 'Pesos' } = {}) => [desc, t, k, date, q, p, end, m, cash];
+export const MOVES = {
+  movimientos: [MH,
+    mv('Recibo de Cobro / 3461600', '2026-12-30', 250000),
+    mv('Dividendo en efectivo / NVDA', '2026-12-24', 1.25, { t: 'NVDA', k: 'Cedears', m: 'Dólares C.V. 7000' }),
+    mv('Dividendo en efectivo / NVDA', '2026-12-24', -35.5, { t: 'NVDA', k: 'Cedears' }),
+    mv('Boleto / 103 / APCOLCON / 0 / $', '2026-12-23', -500000),
+    mv('Boleto / 104 / APCOLFUT / 5 / $', '2026-12-23', 501500.25, { end: '2026-12-28' }),
+    mv('Boleto / 105 / COMPRA / 1 / XLU / $', '2026-12-23', -51208.13, { t: 'XLU', k: 'Cedears', q: 10, p: 5085.123456, end: '2026-12-28' }),
+    mv('Boleto / 101 / APCOLCON / 0 / $', '2026-12-22', -500000),
+    mv('Boleto / 102 / APCOLFUT / 1 / $', '2026-12-22', 500250, { end: '2026-12-23' }),
+    mv('Comprobante de Pago / 55', '2026-12-10', -7000),
+    mv('Cargo raro / 9', '2026-12-09', -10),
+    mv('Boleto / 90 / COMPRA / 0 / TZXD8 / $', '2026-10-16', -6261.15, { t: 'TZXD8', k: 'Bonos', q: 7000, p: 89 }),
+    mv('Boleto / 89 / VENTA / 0 / QQQ / $', '2026-10-14', 234820, { t: 'QQQ', k: 'Cedears', q: 4, p: 59000 })],
+};

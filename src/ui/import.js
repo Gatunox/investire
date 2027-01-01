@@ -55,7 +55,7 @@ export function importForm() {
     try {
       const sheets = await readXlsx(await f.arrayBuffer());
       parsed = parsePPI(sheets) || parseBalanz(sheets);
-      if (!parsed) throw new Error('No reconozco el formato. Por ahora se pueden importar los Excel de PPI (movimientos y estado de cuenta) y de Balanz (órdenes y Mis Instrumentos)');
+      if (!parsed) throw new Error('No reconozco el formato. Por ahora se pueden importar los Excel de PPI (movimientos y estado de cuenta) y de Balanz (movimientos, órdenes y Mis Instrumentos)');
       const src = app.state.settings.sources;
       if (app.state.settings.refresh !== 'manual') {
         // sin red también se puede importar: el tipo de activo y el TC se completan a mano o después
@@ -226,12 +226,15 @@ export function importForm() {
     const only = plan.appOnly.filter((p) => inMonth(p.date));
     const costs = planCosts(app.state, pid(), parsed, plan.items, { fxOf, given: ui.given });
     const gaps = historyGaps(app.state, pid(), parsed, plan.items);
+    // operaciones que entraron antes por el archivo de órdenes
+    const estimated = parsed.fees && plan.items.some(({ match }) => match && imported.has(match.ref.id) && !['manual', undefined].includes(match.ref.feeMode));
     const sim = simulate();
     const off = sim.bal.filter((b) => Math.abs(b.v - b.app) >= 0.005);
     const early = sim.short.filter((o) => !o.loaded), over = sim.short.filter((o) => o.loaded);
     const sel = (x) => `<select data-choice="${x.n}" aria-label="Qué hacer">${opt('keep', 'Dejar el mío', ui.choice[x.n])}${x.op === 'CAUC' ? '' : opt('replace', 'Usar el del archivo', ui.choice[x.n])}${opt('both', 'Son dos distintos', ui.choice[x.n])}</select>`;
     box.innerHTML = `<p class="imp-sum"><b>Movimientos de ${parsed.broker}</b> · ${date(parsed.items.at(-1)?.date)} al ${date(parsed.items[0]?.date)}</p>
-      ${parsed.broker === 'Balanz' ? '<p class="note">Las órdenes de Balanz no traen comisiones, cobros (dividendos, cupones) ni saldos. La comisión de cada compra o venta (≈) se estima con la que configuraste en la cartera, y las cauciones entran con el interés sin descontar el arancel: el saldo en efectivo puede quedar distinto del real.</p>' : ''}
+      ${estimated ? '<p class="note w"><b>Ya importaste las órdenes de estas fechas</b>, con la comisión estimada. Los movimientos traen los importes reales: cancelá, deshacé esa importación desde esta misma pantalla y volvé a elegir este archivo.</p>' : ''}
+      ${parsed.broker === 'Balanz' && !parsed.fees ? '<p class="note">Las órdenes de Balanz no traen comisiones, cobros (dividendos, cupones) ni saldos. La comisión de cada compra o venta (≈) se estima con la que configuraste en la cartera, y las cauciones entran con el interés sin descontar el arancel: el saldo en efectivo puede quedar distinto del real.</p>' : ''}
       ${ms.length > 1 ? `<div class="toolbar"><span class="small muted">Qué meses importar:</span><label class="chk small"><input type="checkbox" data-month="all" ${ui.months ? '' : 'checked disabled'}> Todos</label>${ms.map((m) => `<label class="chk small"><input type="checkbox" data-month="${m}" ${inMonth(m) ? 'checked' : ''}> ${monthName(m)}</label>`).join('')}</div>` : ''}
       ${typePickers([...new Set(type.map((x) => x.sym))].map((s) => [s, parsed.names[s]]))}
       ${gaps ? `<p class="note w"><b>Este archivo no empieza desde el inicio de la cuenta</b>: ${[
@@ -248,7 +251,7 @@ export function importForm() {
       ${fold('Ya cargados: no se importan', same.length, table(same.map((x) => fileRow(x, '✓')).join('')))}
       ${fold('Anteriores a los registros de carga inicial, se asumen incluidos en dicha carga', before.length, `<p class="small muted">En la carga inicial pusiste cuánto tenías de cada activo a una fecha. Estos movimientos son de esa fecha o anteriores, así que esa cantidad ya los incluye: importarlos sería contarlos dos veces. Su precio sí se usa si a esa carga le falta el precio de compra.</p>${table(before.map((x) => fileRow(x, '', x.by ? `Ya incluido en tu carga inicial del ${date(x.by.date)}: ${qty(x.by.qty)}` : `Ya incluido en el estado de cuenta del ${date(x.cut)}`, 'muted')).join(''))}`)}
       ${fold('Están en la app y no en el archivo', only.length, table(only.map((p) => appRow(p)).join('')))}
-      ${fold('Órdenes que no se importan', parsed.skipped?.filter((x) => inMonth(x.date)).length, `<ul class="list-plain">${(parsed.skipped || []).filter((x) => inMonth(x.date)).map((x) => `<li>${date(x.date)} · ${esc(x.desc)} <b>${esc(x.sym)}</b> <span class="muted small">${esc(x.skip)}</span></li>`).join('')}</ul>`)}
+      ${fold(parsed.fees ? 'Movimientos que no se importan' : 'Órdenes que no se importan', parsed.skipped?.filter((x) => inMonth(x.date)).length, `<ul class="list-plain">${(parsed.skipped || []).filter((x) => inMonth(x.date)).map((x) => `<li>${date(x.date)} · ${esc(x.desc)} <b>${esc(x.sym)}</b> <span class="muted small">${esc(x.skip)}</span></li>`).join('')}</ul>`)}
       ${parsed.internal ? `<p class="small muted">Se omiten ${parsed.internal} movimientos que son pases entre cuentas de PPI de la misma moneda: en la app son una sola (las CV7000 van a USD CCL; Dolar MEP, CV10000 y COM 7340, a USD MEP).</p>` : ''}
       ${sim.bal.length ? `<h3>Control de saldos al ${date(sim.to)}</h3>
         <div class="tbl-wrap"><table><thead><tr><th>Cuenta</th><th class="n">Según ${parsed.broker}</th><th class="n">En la app al importar</th><th class="n">Diferencia</th></tr></thead><tbody>
@@ -311,7 +314,7 @@ export function importForm() {
     plan = null;
     const list = app.state.imports.filter((b) => b.pid === pid()).reverse();
     box.innerHTML = `${error ? `<p class="note w">${esc(error)}</p>` : ''}
-      <p class="small muted">Lee los Excel de PPI (<b>estado de cuenta</b> y <b>movimientos</b>) y de Balanz (<b>Mis Instrumentos</b> y <b>órdenes</b>): el primero es para la carga inicial y el segundo para las novedades. El archivo se lee en este navegador y no se envía a ningún lado. Antes de guardar vas a ver qué entra, qué ya estaba y qué difiere.</p>
+      <p class="small muted">Lee los Excel de PPI (<b>estado de cuenta</b> y <b>movimientos</b>) y de Balanz (<b>Mis Instrumentos</b> y <b>movimientos</b>): el primero es para la carga inicial y el segundo para las novedades. De Balanz también lee las <b>órdenes</b>, pero no traen comisiones ni cobros: conviene usar los movimientos. El archivo se lee en este navegador y no se envía a ningún lado. Antes de guardar vas a ver qué entra, qué ya estaba y qué difiere.</p>
       ${list.length ? `<h3>Importaciones de esta cartera</h3><ul class="list-plain">${list.map((b) => `<li><span>${date(b.date)}</span><span>${esc(b.file)} <span class="muted small">${summary(b)}</span></span><button type="button" data-undo="${b.id}" style="margin-left:auto">Deshacer</button></li>`).join('')}</ul>` : ''}`;
     setSave('Importar');
   }
