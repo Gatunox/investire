@@ -9,7 +9,7 @@ import { buildReport } from '../src/core/report.js';
 import { market, arBase, mergeArTwins } from '../src/core/quotes.js';
 import { readXlsx } from '../src/core/xlsx.js';
 import { parsePPI, cellNum, cellDate } from '../src/core/ppi.js';
-import { planMoves, applyMoves, planStatement, applyStatement, undoImport, reportedBalances, appBalance, squareCash, oversold, resolveSym, importedIds, planCosts, applyCosts, historyGaps, openingPrice } from '../src/core/importer.js';
+import { planMoves, applyMoves, planStatement, applyStatement, undoImport, reportedBalances, appBalance, squareCash, oversold, resolveSym, importedIds, planCosts, applyCosts, historyGaps, openingPrice, addOpenings } from '../src/core/importer.js';
 
 const close = (a, b, eps = 0.005) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 const L = (list, ...syms) => syms.map((symbol) => [symbol, { symbol, list, c: 1 }]);
@@ -150,7 +150,7 @@ test('ventas sin la tenencia cargada se detectan; un ticker desconocido pide el 
   const p = await moves();
   const plan = planMoves(s, 'p', p);
   applyMoves(s, 'p', p, all(plan));
-  assert.deepEqual(oversold(s, 'p', ['CEDEAR:NFLX']), [{ key: 'CEDEAR:NFLX', date: '2026-11-30', qty: 259 }]);
+  assert.deepEqual(oversold(s, 'p', ['CEDEAR:NFLX']), [{ key: 'CEDEAR:NFLX', date: '2026-11-30', qty: 259, loaded: false }]);
   market.arRaw = {};
   const s2 = setup();
   assert.equal(planMoves(s2, 'p', p).items.find((x) => x.sym === 'NFLX').status, 'type');
@@ -385,4 +385,47 @@ test('caución de un fin de semana largo con tasa alta: se empareja por los día
   const H = ['Fecha', 'Descripción', 'Cantidad', 'Precio', 'Importe', 'Saldo', 'Moneda'];
   const p = parsePPI(await readXlsx(xlsx({ Pesos: [H, ['28/07/2025', 'Liquidación caución colocadora 1 día', 0, 0, 100800, 0, 'Pesos'], ['25/07/2025', 'Caución colocadora', 0, 0, -100000, 0, 'Pesos']] })));
   assert.deepEqual(p.items.map((x) => x.op), ['CAUC']);
+});
+
+test('ventas de algo que ya se tenía: entra la tenencia previa y el estado de cuenta la completa', () => {
+  const s = setup();
+  const K = 'CEDEAR:NVDA';
+  const item = (n, op, date, qty, unit) => ({ n, op, date, sym: 'NVDA', qty, unit, fee: 0, ccy: 'ARS', desc: op, cash: (op === 'BUY' ? -1 : 1) * qty * unit });
+  const parsed = { names: {}, balances: [], items: [item(0, 'BUY', '2026-10-01', 100, 2000), item(1, 'SELL', '2026-09-20', 224, 1500), item(2, 'BUY', '2026-09-10', 50, 1000)] };
+  const empty = structuredClone(s);
+  const b = applyMoves(s, 'p', parsed, all(planMoves(s, 'p', parsed)));
+  const short = oversold(s, 'p', [K]);
+  assert.deepEqual(short, [{ key: K, date: '2026-09-20', qty: 174, loaded: false }]);
+  addOpenings(s, b, short);
+  const ini = () => s.txs.find((t) => t.initial);
+  assert.deepEqual([ini().date, ini().qty, ini().price], ['2026-09-09', 174, null]);
+  assert.deepEqual(oversold(s, 'p', [K]), []);
+  const ev = runLedger(s);
+  assert.equal(ev.positions.get(`p|${K}`).qty, 100);
+  assert.equal(ev.events.find((e) => e.kind === 'SELL').realized, null); // no se sabe cuánto se ganó
+  assert.ok(planMoves(s, 'p', parsed).items.every((x) => x.status === 'same'));
+  assert.equal(planCosts(s, 'p', parsed, planMoves(s, 'p', parsed).items).length, 0);
+  // otro archivo, más nuevo, vende todavía más: también amplía la misma carga
+  const more = { names: {}, balances: [], items: [item(0, 'SELL', '2026-11-20', 130, 1500)] };
+  const s2 = structuredClone(s);
+  const b3 = applyMoves(s2, 'p', more, all(planMoves(s2, 'p', more)));
+  addOpenings(s2, b3, oversold(s2, 'p', [K]));
+  assert.deepEqual(s2.txs.filter((t) => t.initial).map((t) => t.qty), [204]);
+  undoImport(s2, b3.id);
+  assert.deepEqual(data(s2), data(s));
+  // el informe dice que había más: amplía la misma carga
+  const mid = structuredClone(s);
+  const st = { positions: [{ sym: 'NVDA', name: '', qty: 400, type: 'CEDEAR', unit: 2600, ccy: 'ARS' }], cash: {} };
+  const [r] = planStatement(s, 'p', st, '2026-12-16').rows;
+  assert.deepEqual([r.status, r.add], ['short', 300]);
+  const b2 = applyStatement(s, 'p', st, [{ ...r, cost: 1700 }], [], { date: '2026-12-16' });
+  assert.equal(s.txs.filter((t) => t.initial).length, 1);
+  assert.equal(ini().qty, 474);
+  const pos = runLedger(s).positions.get(`p|${K}`);
+  assert.equal(pos.qty, 400);
+  close(pos.basis.ARS / 400, 1700);
+  undoImport(s, b2.id);
+  assert.deepEqual(data(s), data(mid));
+  undoImport(s, b.id);
+  assert.deepEqual(data(s), data(empty));
 });

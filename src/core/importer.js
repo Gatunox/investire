@@ -147,6 +147,7 @@ export function planMoves(state, pid, parsed, types = {}) {
 export function planCosts(state, pid, parsed, items, { fxOf = () => null, given = {} } = {}) {
   const from = items.map((x) => x.date).sort()[0];
   const eps = parsed.decimals ? 10 ** -parsed.decimals : EPS;
+  const { positions } = runLedger(state, { pids: new Set([pid]) });
   return state.txs.filter((t) => t.pid === pid && t.initial && t.price === null && from <= t.date).map((t) => {
     const inst = state.instruments[t.key], uf = unitFactor(inst);
     const mine = items.filter((x) => x.status === 'before' && ((x.by === t && x.op !== 'MAT')
@@ -172,7 +173,8 @@ export function planCosts(state, pid, parsed, items, { fxOf = () => null, given 
     // el TC que reproduce el costo en las tres monedas, cada compra con el de su día
     const fx = basis.MEP > 0 && basis.CCL > 0 && basis.ARS > 0 ? { mep: basis.ARS / basis.MEP, ccl: basis.ARS / basis.CCL } : t.fx;
     return { ...row, status: 'full', price, fx };
-  });
+    // de lo que ya se vendió entero no hay un promedio actual para pedir
+  }).filter((r) => r.status === 'full' || positions.get(`${pid}|${r.inst.key}`).noCost.includes(r.id));
 }
 
 export function applyCosts(state, b, rows) {
@@ -225,16 +227,18 @@ export function appBalance(state, pid, ccy, to) {
   return cashBalance({ ...state, txs: state.txs.filter((t) => t.date <= to), cashMoves: state.cashMoves.filter((m) => m.date <= to) }, c);
 }
 
-// Activos que quedarían vendidos en descubierto al cierre de algún día: [{ key, date, qty }]
+// Activos que quedarían vendidos en descubierto al cierre de algún día: [{ key, date, qty }], con la fecha
+// en que empieza y el mayor faltante. loaded: ya tiene una carga inicial, así que no es tenencia previa
 export function oversold(state, pid, keys) {
   const out = [];
   for (const key of keys) {
     const txs = sortTxs(state.txs.filter((t) => t.pid === pid && t.key === key && t.kind !== 'INCOME'));
-    let held = 0;
+    let held = 0, o = null;
     for (let i = 0; i < txs.length; i++) {
       held += (txs[i].kind === 'BUY' ? 1 : -1) * Math.abs(txs[i].qty);
-      if (held < -EPS && txs[i + 1]?.date !== txs[i].date) { out.push({ key, date: txs[i].date, qty: -held }); break; }
+      if (held < -EPS && txs[i + 1]?.date !== txs[i].date) o = { key, date: o?.date || txs[i].date, qty: Math.max(o?.qty || 0, -held), loaded: txs.some((t) => t.initial && !t.auto) };
     }
+    if (o) out.push(o);
   }
   return out;
 }
@@ -330,6 +334,23 @@ export function applyMoves(state, pid, parsed, chosen, { file = '', fxOf = () =>
   return b;
 }
 
+// Lo vendido sin su compra ya se tenía de antes: entra como carga inicial anterior a la primera operación,
+// sin precio de compra. auto: la puso la app; un estado de cuenta importado después puede ampliarla
+export function addOpenings(state, b, short, { fxOf = () => null } = {}) {
+  for (const o of short) {
+    const i = state.txs.findIndex((t) => t.pid === b.pid && t.key === o.key && t.auto);
+    if (i >= 0) {
+      b.replaced.push({ list: 'txs', rec: state.txs[i] });
+      state.txs[i] = { ...state.txs[i], qty: state.txs[i].qty + o.qty, price: null };
+      continue;
+    }
+    const first = sortTxs(state.txs.filter((t) => t.pid === b.pid && t.key === o.key))[0];
+    const id = uid(), date = addDays(first.date, -1);
+    state.txs.push({ id, pid: b.pid, kind: 'BUY', key: o.key, date, qty: o.qty, price: null, fee: 0, ccy: first.ccy, fx: fxOf(date), note: 'Tenencia anterior al archivo', initial: true, auto: true });
+    b.ids.push(id);
+  }
+}
+
 // Corrige el saldo inicial de las cuentas para que cierren con el saldo del broker a esa fecha
 export function squareCash(state, b, targets, to) {
   for (const [ccy, v] of Object.entries(targets)) {
@@ -363,7 +384,7 @@ export function planStatement(state, pid, parsed, date, types = {}) {
     const shown = (v) => roundTo(inst.type ? v / factorOf(inst.type) : v, parsed.decimals, inst.type);
     const near = Math.abs(held - p.qty) < (parsed.decimals ? 10 ** -parsed.decimals : EPS);
     const txs = state.txs.filter((t) => t.pid === pid && t.key === inst.key);
-    const status = !inst.type ? 'type' : near ? 'same' : Math.abs(held) < EPS ? 'new' : held < p.qty && !txs.some((t) => t.initial) ? 'short' : 'diff';
+    const status = !inst.type ? 'type' : near ? 'same' : Math.abs(held) < EPS ? 'new' : held < p.qty && !txs.some((t) => t.initial && !t.auto) ? 'short' : 'diff';
     const first = txs.map((t) => t.date).sort()[0];
     const add = p.qty - held, start = first && first <= date ? addDays(first, -1) : date;
     return { n, ...p, inst, held, add, start, price: shown(p.unit), avg: p.avg ? shown(p.avg) : 0, status };
@@ -390,8 +411,16 @@ export function applyStatement(state, pid, parsed, rows, ccys, { date, file = ''
     const fx = fxOf(r.days && r.start === date ? addDays(date, -r.days) : r.start);
     const tx = { id, pid, kind: 'BUY', key: inst.key, date: r.start, qty: r.add, price: r.cost || null, fee: 0, ccy: r.ccy, fx, note: '', initial: true };
     if (r.cost && r.start !== date) tx.price = openingPrice(state, tx, r.cost, date) || null;
-    state.txs.push(tx);
-    b.ids.push(id);
+    const i = state.txs.findIndex((t) => t.pid === pid && t.key === inst.key && t.auto);
+    if (i >= 0) {
+      const old = state.txs[i], more = { ...old, qty: old.qty + r.add, price: null };
+      if (r.cost) more.price = openingPrice(state, more, r.cost, date) || null;
+      b.replaced.push({ list: 'txs', rec: old });
+      state.txs[i] = more;
+    } else {
+      state.txs.push(tx);
+      b.ids.push(id);
+    }
     b.n++;
     seedPrice(state, inst, r.price, r.ccy);
   }

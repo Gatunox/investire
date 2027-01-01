@@ -421,6 +421,7 @@ test('importar movimientos completa el precio de compra de la carga inicial', as
   };
   add('GOOGL', 28);
   add('NVDA', 10);
+  add('KO', 5);
   s.selection = [];
   app.commit();
   await tab('posiciones');
@@ -431,14 +432,14 @@ test('importar movimientos completa el precio de compra de la carga inicial', as
   inp.dispatchEvent(new Event('change', { bubbles: true }));
   await tick(50);
   const body = () => $('#imp').textContent.replace(/\s+/g, ' ');
-  assert.match(body(), /Precio promedio de compra 1 de 2/);
+  assert.match(body(), /Precio promedio de compra 1 de 3/);
   assert.match(body(), /El archivo no tiene sus compras/);
   const open = $('#imp [data-given="iniNVDA"]');
   open.value = '9.000,5';
   open.dispatchEvent(new Event('change', { bubbles: true }));
   await tick(20);
-  assert.match(body(), /Precio promedio de compra 2 de 2/);
-  assert.match(body(), /el precio promedio actual que te muestra el broker/);
+  assert.match(body(), /Precio promedio de compra 2 de 3/);
+  assert.match(body(), /tu precio promedio de compra para toda la tenencia actual/);
   // sólo los precios: se desmarca todo lo demás
   for (const n of $$('#imp [data-pick]:checked').map((x) => x.dataset.pick)) { const el = $(`#imp [data-pick="${n}"]`); el.checked = false; el.dispatchEvent(new Event('change', { bubbles: true })); }
   for (const t of $$('#imp [data-type]').map((x) => x.dataset.type)) { const el = $(`#imp [data-type="${t}"]`); el.value = 'CEDEAR'; el.dispatchEvent(new Event('change', { bubbles: true })); }
@@ -446,8 +447,10 @@ test('importar movimientos completa el precio de compra de la carga inicial', as
   assert.equal($('#modal [type="submit"]').textContent, 'Completar precios');
   await submit();
   assert.equal($('#modal').open, false, toastText());
-  assert.match(toastText(), /^2 precios de compra completados/);
+  assert.match(toastText(), /^2 precios de compra completados\. Falta el precio promedio de ([^:]*, )?KO\b.*: completalo en Posiciones/);
   const of = (sym) => app.state.txs.find((t) => t.id === 'ini' + sym);
   assert.ok(Math.abs(of('GOOGL').price - 241423.98 / 28) < 0.001);
   assert.equal(of('NVDA').price, 9000.5);
+  assert.equal(of('KO').price, null);
+  assert.equal($('#cost-iniKO').placeholder, 'falta');
 });
