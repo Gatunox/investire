@@ -30,7 +30,7 @@ export function resolveSym(state, pid, sym, { type = null, name = '' } = {}) {
 //   same      ya está cargado igual
 //   conflict  hay uno parecido (match) que difiere en algo
 //   review    no se entiende del todo (why): sólo se puede importar como movimiento de efectivo
-//   before    anterior a la carga inicial, que ya lo incluye
+//   before    anterior a la carga inicial (by) o al estado de cuenta (cut), que ya lo incluyen
 //   type      falta saber qué tipo de activo es
 // appOnly: lo que está en la app en ese período y no en el archivo.
 export function planMoves(state, pid, parsed, types = {}) {
@@ -81,10 +81,11 @@ export function planMoves(state, pid, parsed, types = {}) {
     x.status = x.op === 'CAUC' || (x.op === 'MAT' && p.list === 'cashMoves') ? 'same' : 'conflict';
   }
   const cut = state.portfolios.find((p) => p.id === pid)?.statementDate;
-  const initial = (x) => state.txs.some((t) => t.pid === pid && t.initial && t.date >= x.date && sameSym(state.instruments[t.key]?.symbol || '', x.sym));
+  const initial = (x) => sortTxs(state.txs).find((t) => t.pid === pid && t.initial && t.date >= x.date && sameSym(state.instruments[t.key]?.symbol || '', x.sym));
   for (const x of items) {
     if (x.status) continue;
-    if ((cut && x.date <= cut) || (['BUY', 'SELL', 'MAT'].includes(x.op) && initial(x))) x.status = 'before';
+    const by = ['BUY', 'SELL', 'MAT'].includes(x.op) ? initial(x) : null;
+    if (by || (cut && x.date <= cut)) Object.assign(x, { status: 'before', by, cut });
     else if (x.why) x.status = 'review';
     else x.status = x.inst && !x.inst.type ? 'type' : 'new';
   }

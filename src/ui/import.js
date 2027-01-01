@@ -139,10 +139,10 @@ export function importForm() {
     INC: FLOW_TYPES[x.sub === 'COUPON' && x.inst?.type && TYPES[x.inst.type].basis !== 100 ? 'INTEREST' : x.sub],
     CASH: `${x.cash < 0 ? 'Egreso' : 'Ingreso'} · ${CASH_CONCEPTS[x.sub]}`,
   })[x.op];
-  const fileRow = (x, lead, warn = x.why) => {
+  const fileRow = (x, lead, hint = x.why, tone = 'warn') => {
     const uf = x.inst?.type ? unitFactor({ type: x.inst.type, basis: TYPES[x.inst.type].basis }) : 1;
     return `<tr><td>${lead}</td><td>${date(x.date)}</td><td>${esc(describe(x))}</td>
-      <td>${x.sym ? `<b>${esc(x.inst.symbol)}</b><span class="sub">${esc([x.inst.type && TYPES[x.inst.type].label, x.sym !== x.inst.symbol && `en PPI ${x.sym}`].filter(Boolean).join(' · '))}</span>` : `<span class="small muted">${esc(x.desc)}</span>`}${warn ? `<span class="sub warn">${esc(warn)}</span>` : ''}</td>
+      <td>${x.sym ? `<b>${esc(x.inst.symbol)}</b><span class="sub">${esc([x.inst.type && TYPES[x.inst.type].label, x.sym !== x.inst.symbol && `en PPI ${x.sym}`].filter(Boolean).join(' · '))}</span>` : `<span class="small muted">${esc(x.desc)}</span>`}${hint ? `<span class="sub ${tone}">${esc(hint)}</span>` : ''}</td>
       <td class="n">${x.qty ? qty(x.qty) : ''}</td><td class="n">${x.unit ? money(x.unit / uf, x.ccy, 2) : ''}</td><td class="n">${x.fee ? money(x.fee, x.ccy, 2) : ''}</td>
       <td class="n">${money(x.cash, x.ccy, 2)}<span class="sub">${CCY_LABEL[x.ccy]}</span></td></tr>`;
   };
@@ -183,7 +183,7 @@ export function importForm() {
       ${review.length ? `<h3>Para revisar <span class="muted">${review.length}</span></h3><p class="small muted">Si los marcás, entran sólo como ingreso o egreso de efectivo.</p>${table(review.map((x) => fileRow(x, pickBox(x))).join(''))}` : ''}
       ${news.length ? `<h3>Nuevos <span class="muted">${news.length}</span></h3>${table(news.map((x) => fileRow(x, pickBox(x), sim.cashOnly.has(x) ? 'No está cargada la tenencia: entra sólo el efectivo' : '')).join(''))}` : ''}
       ${fold('Ya cargados: no se importan', same.length, table(same.map((x) => fileRow(x, '✓')).join('')))}
-      ${fold('Anteriores a la carga inicial: ya están incluidos en ella', before.length, table(before.map((x) => fileRow(x, '')).join('')))}
+      ${fold('No se importan porque ya los contaste en tu carga inicial', before.length, `<p class="small muted">En la carga inicial pusiste cuánto tenías de cada activo a una fecha. Estos movimientos son de esa fecha o anteriores, así que esa cantidad ya los incluye: importarlos sería contarlos dos veces.</p>${table(before.map((x) => fileRow(x, '', x.by ? `Ya incluido en tu carga inicial del ${date(x.by.date)}: ${qty(x.by.qty)}` : `Ya incluido en el estado de cuenta del ${date(x.cut)}`, 'muted')).join(''))}`)}
       ${fold('Están en la app y no en el archivo', only.length, table(only.map((p) => appRow(p)).join('')))}
       ${parsed.internal ? `<p class="small muted">Se omiten ${parsed.internal} pases entre las dos cuentas de dólares CV7000: en la app son una sola cuenta (USD CCL).</p>` : ''}
       ${sim.bal.length ? `<h3>Control de saldos al ${date(sim.to)}</h3>

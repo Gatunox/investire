@@ -178,6 +178,17 @@ test('estado de cuenta: carga tenencias y saldos; los movimientos anteriores ya 
   assert.deepEqual(data(s), data(before));
 });
 
+test('una compra anterior a la carga inicial no entra y dice qué carga ya la incluye', async () => {
+  const s = setup();
+  const p = await moves();
+  const K = 'CEDEAR:GOOGL';
+  s.instruments[K] = { key: K, type: 'CEDEAR', symbol: 'GOOGL', basis: 1 };
+  s.txs.push({ id: 'ini', pid: 'p', key: K, kind: 'BUY', initial: true, date: '2026-12-30', qty: 500, price: 1, fee: 0, ccy: 'ARS' });
+  const go = find(planMoves(s, 'p', p).items, 'COMPRA GOOGL');
+  assert.equal(go.status, 'before');
+  assert.equal(go.by.id, 'ini');
+});
+
 test('vencimiento sin la tenencia cargada: entra como efectivo y al reimportar ya figura cargado', async () => {
   const s = setup();
   const p = await moves();
