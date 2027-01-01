@@ -3,7 +3,7 @@ import { TYPES, CCY_LABEL, FLOW_TYPES, CASH_CONCEPTS, today, unitFactor } from '
 import { readXlsx } from '../core/xlsx.js';
 import { parsePPI } from '../core/ppi.js';
 import { parseBalanz } from '../core/balanz.js';
-import { AR_TYPES, planMoves, historyGaps, planCosts, applyCosts, planStatement, applyMoves, applyStatement, undoImport, importedIds, reportedBalances, appBalance, squareCash, oversold, addOpenings, setAverage } from '../core/importer.js';
+import { AR_TYPES, planMoves, historyGaps, planCosts, applyCosts, planStatement, applyMoves, applyStatement, undoImport, importedIds, reportedBalances, appBalance, squareCash, oversold, addOpenings, setAverage, leftovers, closeRest } from '../core/importer.js';
 import { market, loadArLists, ensureFxHistory } from '../core/quotes.js';
 import { kindLabel, runLedger } from '../core/ledger.js';
 import { qty, money, esc, parse, date } from './fmt.js';
@@ -15,7 +15,7 @@ const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 
 const monthName = (m) => `${MONTHS[Number(m.slice(5)) - 1]} ${m.slice(0, 4)}`;
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-const summary = (b) => [b.n || !b.costs?.length ? plural(b.n, 'movimiento importado', 'movimientos importados') : '', b.costs?.length ? plural(b.costs.length, 'precio de compra completado', 'precios de compra completados') : ''].filter(Boolean).join(' y ');
+const summary = (b) => [b.n || !(b.costs?.length || b.rests) ? plural(b.n, 'movimiento importado', 'movimientos importados') : '', b.costs?.length ? plural(b.costs.length, 'precio de compra completado', 'precios de compra completados') : '', b.rests && b.kind === 'moves' ? plural(b.rests, 'posición cerrada', 'posiciones cerradas') : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' y $1');
 
 export function importForm() {
   let parsed = null, file = '', error = '';
@@ -135,11 +135,13 @@ export function importForm() {
     const asks = s.txs.filter((t) => t.auto && positions.get(`${pid()}|${t.key}`)?.noCost.includes(t.id))
       .map((t) => ({ id: t.key, key: t.key, inst: s.instruments[t.key], ccy: nativeCcy(s.instruments[t.key], s.portfolios.find((p) => p.id === pid()), s.quotes.prices[t.key]), qty: positions.get(`${pid()}|${t.key}`).qty, open: t.qty, status: 'ask', price: ui.given[t.key] }));
     return {
-      n: list.length, to, rep, asks, short, bal,
+      n: list.length, to, rep, asks, short, bal, rests: leftovers(s, pid()).map((r) => ({ ...r, inst: s.instruments[r.key] })),
       // vencimientos sin la tenencia cargada: entran sólo como efectivo
       cashOnly: new Set(list.filter(({ item: x }) => x.op === 'MAT' && loose.some((m) => m.note === x.desc && m.date === x.date)).map(({ item: x }) => x)),
     };
   }
+
+  const restOn = (r) => ui.on.has('r' + r.key);
 
   function saveMoves() {
     const list = chosen();
@@ -150,8 +152,8 @@ export function importForm() {
     if (bad) throw new Error(`Hay ventas de ${label(app.state.instruments[bad.key])} que superan tu carga inicial: mirá el aviso`);
     const off = sim.bal.some((b) => Math.abs(b.v - b.app) >= 0.005);
     const costs = planCosts(app.state, pid(), parsed, plan.items, { fxOf, given: ui.given }).filter((r) => r.price > 0);
-    const asked = sim.asks.filter((r) => r.price > 0);
-    if (!list.length && !costs.length && !asked.length && !(ui.square && off)) return null;
+    const asked = sim.asks.filter((r) => r.price > 0), rests = sim.rests.filter(restOn);
+    if (!list.length && !costs.length && !asked.length && !rests.length && !(ui.square && off)) return null;
     const b = applyMoves(app.state, pid(), parsed, list, { file, fxOf });
     addOpenings(app.state, b, sim.short, { fxOf });
     applyCosts(app.state, b, costs);
@@ -160,6 +162,7 @@ export function importForm() {
       if (!b.ids.includes(t.id) && !b.replaced.some((x) => x.rec.id === t.id)) b.replaced.push({ list: 'txs', rec: { ...t } });
       setAverage(app.state, t, r.price, r.ccy);
     }
+    for (const r of rests) closeRest(app.state, b, r.key);
     if (ui.square) squareCash(app.state, b, sim.rep, sim.to);
     return b;
   }
@@ -242,6 +245,9 @@ export function importForm() {
         gaps.syms.length && `hay cobros de activos sin su compra (${gaps.syms.map(esc).join(', ')})`].filter(Boolean).join(' y ')}. Las cantidades y los promedios van a quedar incompletos: importá también el estado de cuenta, antes o después.</p>` : ''}
       ${early.length ? `<p class="note">Vendiste más de lo que el archivo muestra comprado: ${early.map((o) => `<b>${esc(o.key.split(':')[1])}</b> (${qty(o.qty)})`).join(', ')}. Quiere decir que ya las tenías de antes o que las transferiste desde otro broker, así que se agregan como carga inicial anterior a tu primera operación, <b>sin precio de compra</b>. Hasta que lo completes, no se informa su ganancia.</p>` : ''}
       ${over.length ? `<p class="note w">Estas ventas superan tu carga inicial: ${over.map((o) => `<b>${esc(o.key.split(':')[1])}</b> (faltan ${qty(o.qty)} desde el ${date(o.date)})`).join(', ')}. Corregí la cantidad de la carga inicial o cargá la compra que falta.</p>` : ''}
+      ${sim.rests.length ? `<h3>¿Cerrar estas posiciones? <span class="muted">${sim.rests.length}</span></h3>
+        <p class="small muted">Vendiste todo y queda una fracción por redondeo del broker. Marcá las que quieras cerrar: no se agregan movimientos ni se toca el efectivo.</p>
+        <ul class="list-plain">${sim.rests.map((r) => `<li><label class="chk"><input type="checkbox" data-pick="r${esc(r.key)}" ${restOn(r) ? 'checked' : ''}> <b>${esc(label(r.inst))}</b> <span class="small muted">vendiste ${qty(r.tx.qty)} el ${date(r.tx.date)} y quedan ${qty(r.qty)}</span></label></li>`).join('')}</ul>` : ''}
       ${costTable([...costs, ...sim.asks])}
       ${conf.length ? `<h3>Parecidos a algo que ya cargaste <span class="muted">${conf.length}</span></h3>
         <div class="toolbar"><span class="small muted">En cada par, arriba lo del archivo y abajo lo tuyo; lo que difiere va resaltado.</span><select name="allconf" aria-label="Para todos"><option value="">Para todos…</option>${opt('keep', 'Dejar los míos')}${opt('replace', 'Usar los del archivo')}</select></div>
@@ -257,7 +263,7 @@ export function importForm() {
         <div class="tbl-wrap"><table><thead><tr><th>Cuenta</th><th class="n">Según ${parsed.broker}</th><th class="n">En la app al importar</th><th class="n">Diferencia</th></tr></thead><tbody>
         ${sim.bal.map((b) => { const d = b.v - b.app; return `<tr><td>${CCY_LABEL[b.ccy]}</td><td class="n">${money(b.v, b.ccy, 2)}</td><td class="n">${money(b.app, b.ccy, 2)}</td><td class="n">${Math.abs(d) < 0.005 ? '<span class="pos">✓ coincide</span>' : `<b class="warn">${money(d, b.ccy, 2)}</b>`}</td></tr>`; }).join('')}</tbody></table></div>
         ${off.length ? `<label class="chk small"><input type="checkbox" name="square" ${ui.square ? 'checked' : ''}> Corregir el saldo inicial de esas cuentas para que coincidan con ${parsed.broker}</label>` : ''}` : ''}`;
-    setSave(sim.n ? `Importar ${sim.n}` : [...costs, ...sim.asks].some((r) => r.price > 0) ? 'Completar precios' : 'Importar');
+    setSave(sim.n ? `Importar ${sim.n}` : [...costs, ...sim.asks].some((r) => r.price > 0) ? 'Completar precios' : sim.rests.some(restOn) ? 'Cerrar posiciones' : 'Importar');
   }
 
   // ── estado de cuenta ──

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyState, instrumentKey, goldFineOz, quoteFactor, depositFactor, depositMaturity, cryptoClass, cashBalance, cashAccountFor, pfCcys, pfTradeCcys, pfTypes } from '../src/core/model.js';
 import { conv, rateAt, cashFx } from '../src/core/fx.js';
-import { runLedger, avgPrice } from '../src/core/ledger.js';
+import { runLedger, avgPrice, leftover } from '../src/core/ledger.js';
 import { valuePositions, valueCash, mergeByInstrument, estimateRatio } from '../src/core/valuation.js';
 import { calcFee, inferFee, feeModes } from '../src/core/fees.js';
 import { buildReport } from '../src/core/report.js';
@@ -475,4 +475,28 @@ test('última actividad de una cartera: operaciones, movimientos y saldos', asyn
   s.cashMoves = [{ id: 'm1', cashId: 'c1', kind: 'IN', amount: 1, date: '2026-05-10' }];
   s.txs.push(tx({ pid: 'p2', date: '2026-09-01', kind: 'BUY', key: 'x', qty: 1, price: 1, ccy: 'ARS' }));
   assert.equal(lastActivity(s, 'p1'), '2026-05-10');
+});
+
+test('resto de redondeo: la última venta lo cierra sin otro movimiento, y una tenencia de verdad no se descarta', () => {
+  const { s, add } = setup();
+  const k = add('OTHER', 'FONDO');
+  const fx = { mep: 1000, ccl: 1000 };
+  s.txs.push(tx({ pid: 'p1', date: '2026-07-31', kind: 'BUY', key: k, qty: 1000.003, price: 1, ccy: 'MEP', fx }));
+  assert.equal(leftover(s, 'p1', k), null); // todavía sin vender
+  const sell = tx({ pid: 'p1', date: '2026-09-04', kind: 'SELL', key: k, qty: 1000, price: 1.1, ccy: 'MEP', fx });
+  s.txs.push(sell);
+  const r = leftover(s, 'p1', k);
+  close(r.qty, 0.003);
+  assert.equal(r.tx, sell);
+  sell.closes = true;
+  let pos = runLedger(s).positions.get('p1|' + k);
+  assert.deepEqual([pos.qty, pos.basis.MEP], [0, 0]);
+  close(pos.realized.MEP, 1100 - 1000.003); // el costo del resto también sale
+  assert.equal(leftover(s, 'p1', k), null);
+  s.txs.unshift(tx({ pid: 'p1', date: '2026-07-01', kind: 'BUY', key: k, qty: 50, price: 1, ccy: 'MEP', fx }));
+  close(runLedger(s).positions.get('p1|' + k).qty, 50.003);
+  // vender casi todo de algo valioso no es un resto
+  const btc = add('CRYPTO', 'BTC');
+  s.txs.push(tx({ pid: 'p1', date: '2026-07-01', kind: 'BUY', key: btc, qty: 1, price: 1, ccy: 'MEP', fx }), tx({ pid: 'p1', date: '2026-07-02', kind: 'SELL', key: btc, qty: 0.995, price: 1, ccy: 'MEP', fx }));
+  assert.equal(leftover(s, 'p1', btc), null);
 });

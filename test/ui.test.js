@@ -117,6 +117,22 @@ test('vender: "Vender todo" llena la cantidad con lo que hay en la cartera', asy
   fill('pid', ar.id);
   fill('type', 'OTHER');
   fill('symbol', 'FONDO X');
+  $('#modal').close();
+  // la ficha ofrece descartar el resto sin cargar otra venta
+  await tab('posiciones');
+  const n = app.state.txs.length;
+  const row = `tr[data-act="inst-open"][data-key="${key}"]`;
+  await click(row);
+  assert.match($('#modal').textContent, /quedó un resto de 0,003206/);
+  await click('#modal [data-rest]');
+  assert.equal($(row), null);
+  assert.equal(app.state.txs.length, n);
+  delete app.state.txs.find((t) => t.id === 'fx2').closes;
+  app.commit();
+  await click('[data-act="tx-new"]');
+  fill('pid', ar.id);
+  fill('type', 'OTHER');
+  fill('symbol', 'FONDO X');
   assert.equal(btn().hidden, true); // en una compra no hay qué llenar
   fill('kind', 'SELL');
   assert.match(btn().textContent, /^Vender todo: 0,003206$/);
@@ -514,5 +530,49 @@ test('ratio de un CEDEAR: sale de la tabla de BYMA y se corrige en la ficha del 
   assert.match($(row(keys[2])).textContent, /4 acc\. NOEXISTE \(8:1\)/);
   app.state.txs = app.state.txs.filter((t) => !t.id.startsWith('r-'));
   for (const k of keys) delete app.state.instruments[k];
+  app.commit();
+});
+
+test('importar pregunta si cerrar lo que quedó en una fracción: decide el usuario y se deshace', async () => {
+  const { xlsx } = await import('./ppi-fixture.js');
+  const { MOVES } = await import('./balanz-fixture.js');
+  const pid = app.state.portfolios.find((p) => p.country === 'AR').id;
+  const row = (d, date, cash, q) => [d, 'FDUST', 'Fondos', date, q, 1, date, 'Pesos', cash];
+  const file = { movimientos: [MOVES.movimientos[0], row('Liquidación de Rescate / 2 / F', '2026-09-04', 1000, 1000), row('Liquidación de Suscripción / 1 / F', '2026-07-31', -1000.01, 1000.003206)] };
+  const choose = async () => {
+    await tab('operaciones');
+    await click('[data-act="broker-import"]');
+    $('#modal [name="pid"]').value = pid;
+    $('#modal [name="pid"]').dispatchEvent(new Event('change', { bubbles: true }));
+    const inp = $('#modal [name="file"]');
+    Object.defineProperty(inp, 'files', { value: [{ name: 'm.xlsx', arrayBuffer: async () => xlsx(file) }], configurable: true });
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
+    await tick(50);
+  };
+  const key = 'OTHER:FDUST';
+  const { runLedger } = await import('../src/core/ledger.js');
+  const held = () => runLedger(app.state).positions.get(`${pid}|${key}`)?.qty;
+  const pick = () => $(`#imp [data-pick="r${key}"]`);
+  // sin marcarla, importa y queda la fracción
+  await choose();
+  assert.match($('#imp').textContent, /¿Cerrar estas posiciones\?/);
+  assert.equal(pick().checked, false);
+  await submit();
+  assert.ok(Math.abs(held() - 0.003206) < 1e-9);
+  // al volver a elegir el archivo, ya cargado, pregunta de nuevo
+  const n = app.state.txs.length;
+  await choose();
+  pick().checked = true;
+  pick().dispatchEvent(new Event('change', { bubbles: true }));
+  assert.equal($('#modal [type="submit"]').textContent, 'Cerrar posiciones');
+  await submit();
+  assert.match(toastText(), /^1 posición cerrada/);
+  assert.equal(held(), 0);
+  assert.equal(app.state.txs.length, n);
+  const { undoImport } = await import('../src/core/importer.js');
+  undoImport(app.state, app.state.imports.at(-1).id);
+  assert.ok(held() > 0);
+  undoImport(app.state, app.state.imports.at(-1).id);
+  assert.equal(app.state.txs.length, n - 2);
   app.commit();
 });

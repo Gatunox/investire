@@ -4,7 +4,7 @@ import { isDeposit, depositMaturity, depositFactor, TYPES, CCY_LABEL, FLOW_TYPES
   ccyFamily, PF_CCYS, pfCcys, pfCcyChoices, defaultPfCcys, pfTradeCcys, pfTypes, incomeAmount, visiblePids } from '../core/model.js';
 import { calcFee, inferFee, effectiveFeePct, feeModes } from '../core/fees.js';
 import { market, fxAt, ensureFxHistory, arQuote, arBase, cgId } from '../core/quotes.js';
-import { runLedger, sortTxs, TX_KINDS, kindLabel } from '../core/ledger.js';
+import { runLedger, sortTxs, leftover, TX_KINDS, kindLabel } from '../core/ledger.js';
 import { estimateRatio, cedearRatio } from '../core/valuation.js';
 import { yearEndBasis } from '../core/report.js';
 import { expandFlows } from '../core/flows.js';
@@ -616,6 +616,7 @@ export function instForm(key) {
   const txs = sortTxs(s.txs.filter((t) => t.key === key)).reverse();
   const est = inst.type === 'CEDEAR' ? estimateRatio(inst.symbol, market.ar, market.us, app.fx()) : null;
   const g = inst.gold || {};
+  const rests = s.portfolios.map((p) => ({ p, ...leftover(s, p.id, key) })).filter((r) => r.tx);
   const body = `<div class="form">
     <label class="f">Nombre<input name="name" value="${esc(inst.name || '')}" placeholder="opcional"></label>
     <div class="f">Tipo<span class="ro">${esc(TYPES[inst.type].label)}</span></div>
@@ -628,6 +629,7 @@ export function instForm(key) {
       <p class="small muted" style="align-self:end">${num(goldFineOz(inst), 4)} oz finas por pieza</p>` : ''}
     ${inst.type === 'OPTION' ? `<p class="s4 small muted">${inst.option.right === 'C' ? 'Call' : 'Put'} sobre ${esc(inst.option.underlying)}, strike ${num(Number(inst.option.strike))}, vence ${date(inst.option.expiry)}, ×${inst.option.multiplier}.</p>` : ''}
   </div>
+  ${rests.map((r) => `<p class="note">En ${esc(r.p.name)} vendiste todo y quedó un resto de ${qty(r.qty)} por redondeo. Descartarlo no agrega ningún movimiento ni cambia el efectivo. <button type="button" data-rest="${r.tx.id}">Descartar resto</button></p>`).join('')}
   <h3>Operaciones (${txs.length})</h3>
   ${txs.length ? `<div class="tbl-wrap"><table><thead><tr><th>Fecha</th><th>Cartera</th><th>Tipo</th><th class="n">Cant.</th><th class="n">Precio / importe</th><th></th></tr></thead><tbody>
     ${txs.map((t) => `<tr><td>${date(t.date)}</td><td>${esc(s.portfolios.find((p) => p.id === t.pid)?.name || '')}</td><td>${t.kind === 'INCOME' ? FLOW_TYPES[t.sub] : kindLabel(t)}</td><td class="n">${t.kind === 'INCOME' ? '' : qty(t.qty)}</td><td class="n">${money(t.kind === 'INCOME' ? incomeAmount(t) : t.price, t.ccy)}</td><td style="width:1%"><button type="button" class="ghost" data-edit="${t.id}" title="Editar operación">✎</button></td></tr>`).join('')}
@@ -646,6 +648,11 @@ export function instForm(key) {
   });
   form.querySelector('[data-x="buy"]').addEventListener('click', () => txForm(null, { key }));
   form.querySelector('[data-x="flow"]').addEventListener('click', () => flowForm(null, key));
+  form.querySelectorAll('[data-rest]').forEach((b) => b.addEventListener('click', () => {
+    s.txs.find((t) => t.id === b.dataset.rest).closes = true;
+    document.getElementById('modal').close(); app.commit();
+    toast('Resto descartado. Para recuperarlo, editá y guardá esa venta en Operaciones', 6000);
+  }));
   form.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => txForm(s.txs.find((t) => t.id === b.dataset.edit))));
   form.querySelector('[data-x="del"]')?.addEventListener('click', () => {
     delete s.instruments[key]; delete s.quotes.prices[key];

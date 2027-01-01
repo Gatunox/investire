@@ -2,7 +2,7 @@
 // cartera, lo aplica y permite deshacerlo. No sabe de formatos: recibe lo que leyó cada lector (ppi.js, balanz.js).
 import { TYPES, CCYS, uid, instrumentKey, unitFactor, cashBalance, txCashAmount, daysBetween, addDays, today } from './model.js';
 import { market, arBase } from './quotes.js';
-import { runLedger, sortTxs } from './ledger.js';
+import { runLedger, sortTxs, leftover } from './ledger.js';
 import { calcFee, feeModes } from './fees.js';
 
 const NEAR = 7;       // días de diferencia para sospechar que es el mismo movimiento
@@ -454,6 +454,7 @@ export function applyStatement(state, pid, parsed, rows, ccys, { date, file = ''
   // sale sin mover el efectivo: el saldo lo da el informe. Con el capital ya cobrado, la ganancia es lo cobrado menos
   // el costo; si no se sabe cómo salió, va al costo (con el TC que lo deja en cero en todas las monedas)
   for (const p of gone) {
+    if (closeRest(state, b, p.key)) { b.n++; continue; }
     const txs = sortTxs(state.txs.filter((t) => t.pid === pid && t.key === p.key && t.date <= date));
     const { ccy } = txs.findLast((t) => t.kind === 'BUY'), id = uid(), k = p.basis;
     const atCost = !p.paid && !p.noCost.length && k.ARS > 0 && k.MEP > 0 && k.CCL > 0;
@@ -469,6 +470,20 @@ export function applyStatement(state, pid, parsed, rows, ccys, { date, file = ''
   // los movimientos hasta esta fecha ya están incluidos en las tenencias
   if (fresh && rows.length) { pf.statementDate = date; b.cut = true; }
   return b;
+}
+
+// Restos de redondeo de posiciones ya vendidas: [{ key, qty, tx }]
+export const leftovers = (state, pid) => [...runLedger(state, { pids: new Set([pid]) }).positions.values()]
+  .map((p) => ({ key: p.key, ...leftover(state, pid, p.key) })).filter((r) => r.tx);
+
+// La última venta cierra la posición: no hace falta otro movimiento
+export function closeRest(state, b, key) {
+  const t = leftover(state, b.pid, key)?.tx;
+  if (!t) return false;
+  if (!b.ids.includes(t.id) && !b.replaced.some((x) => x.rec.id === t.id)) b.replaced.push({ list: 'txs', rec: { ...t } });
+  t.closes = true;
+  b.rests = (b.rests || 0) + 1;
+  return true;
 }
 
 // Operaciones y movimientos que vinieron de un archivo: id → importación (el resto se cargó a mano)

@@ -33,6 +33,15 @@ export function sortTxs(txs) {
 }
 
 const EPS = 1e-9;
+const DUST = 0.01;
+
+// Resto de redondeo después de vender todo: el broker informa las cuotapartes con menos decimales de los que usa.
+// { qty, tx: la venta que debió cerrar la posición } o null. Con tx.closes, esa venta la cierra (ver runLedger).
+export function leftover(state, pid, key) {
+  const qty = runLedger(state, { pids: new Set([pid]) }).positions.get(`${pid}|${key}`)?.qty || 0;
+  const tx = sortTxs(state.txs.filter((t) => t.pid === pid && t.key === key && t.kind !== 'INCOME')).at(-1);
+  return qty > EPS && qty < DUST && tx.kind === 'SELL' && qty <= tx.qty * 1e-4 ? { qty, tx } : null;
+}
 
 // opts: { pids: Set|null, to: 'YYYY-MM-DD'|null, fxFallback: {mep,ccl} }
 // Devuelve { positions: Map('pid|key' -> pos), events: [...] }
@@ -93,11 +102,13 @@ export function runLedger(state, opts = {}) {
     if (Math.abs(pos.qty) > EPS && Math.sign(dq) !== Math.sign(pos.qty)) {
       const closeQty = Math.sign(dq) * Math.min(Math.abs(dq), Math.abs(pos.qty));
       const share = Math.abs(closeQty) / Math.abs(dq);
-      const removed = scale(pos.basis, Math.abs(closeQty) / Math.abs(pos.qty));
+      // el resto descartado sale con su costo; si después aparece una tenencia de verdad, no se descarta
+      const whole = tx.closes && pos.qty + closeQty > 0 && pos.qty + closeQty < DUST;
+      const removed = whole ? pos.basis : scale(pos.basis, Math.abs(closeQty) / Math.abs(pos.qty));
       const flow = conv(closeQty * price * uf + fee * share, tx.ccy, fx);
       realized = neg(add(removed, flow));
       pos.basis = sub(pos.basis, removed);
-      pos.qty += closeQty;
+      pos.qty = whole ? 0 : pos.qty + closeQty;
       if (pos.noCost.length) realized = null;
       else pos.realized = add(pos.realized, realized);
       rest = dq - closeQty;
