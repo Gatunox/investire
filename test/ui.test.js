@@ -576,3 +576,17 @@ test('importar pregunta si cerrar lo que quedó en una fracción: decide el usua
   assert.equal(app.state.txs.length, n - 2);
   app.commit();
 });
+
+test('caución abierta: Posiciones muestra lo que se cobra al vencer', async () => {
+  const pid = app.state.portfolios.find((p) => p.country === 'AR').id;
+  const { today } = await import('../src/core/model.js');
+  const key = 'CAUCION:PRUEBA';
+  app.state.instruments[key] = { key, type: 'CAUCION', symbol: 'PRUEBA', name: 'Caución', basis: 1, quoteCcy: 'ARS', deposit: { tna: 36.5, days: 10, start: today() } };
+  app.state.txs.push({ id: 'cau', pid, key, kind: 'BUY', date: today(), qty: 1000000, price: 1, fee: 0, ccy: 'ARS', fx: null, note: '' });
+  app.commit();
+  await tab('posiciones');
+  assert.match($(`tr[data-key="${key}"]`).textContent, /devengado a hoy.*cobrás \$ 1\.010\.000/);
+  app.state.txs = app.state.txs.filter((t) => t.id !== 'cau');
+  delete app.state.instruments[key];
+  app.commit();
+});

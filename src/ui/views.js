@@ -1,5 +1,5 @@
 // Vistas: cada pestaña es una función que devuelve HTML a partir del estado.
-import { CASH_CCYS, pfCcys, isDeposit, depositMaturity, cryptoClass, CASH_CONCEPTS, txCashAmount, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, GRAMS_PER_OZ, visiblePfs, lastActivity, today, unitFactor, incomeAmount, backupDue, daysBetween, BACKUP_DAYS, BACKUP_SNOOZE } from '../core/model.js';
+import { CASH_CCYS, pfCcys, isDeposit, depositMaturity, depositFactor, cryptoClass, CASH_CONCEPTS, txCashAmount, CRYPTO_CLASSES, TYPES, CCYS, CCY_LABEL, FLOW_TYPES, PORTFOLIO_KINDS, PANELS, POS_COLUMNS, goldFineOz, GRAMS_PER_OZ, visiblePfs, lastActivity, today, unitFactor, incomeAmount, backupDue, daysBetween, BACKUP_DAYS, BACKUP_SNOOZE } from '../core/model.js';
 import { SOURCES, market } from '../core/quotes.js';
 import { kindLabel, sortTxs } from '../core/ledger.js';
 import { importedIds } from '../core/importer.js';
@@ -351,10 +351,10 @@ function qtyCell(inst, q) {
   return `<td class="n">${qty(q)}<span class="sub">${sub}</span></td>`;
 }
 
-function priceCell(inst, q, pf) {
+function priceCell(inst, q, pf, held) {
   if (isDeposit(inst) && q) {
     const due = depositMaturity(inst.deposit);
-    return `<td class="n">${pct((q.price - 1) * 100, 2).replace('+', '')}<span class="sub">${q.src === 'vencido' ? '<span class="badge warn">vencido</span>' : 'devengado · vence ' + date(due).slice(0, 5)}</span></td>`;
+    return `<td class="n">${pct((q.price - 1) * 100, 2).replace('+', '')}<span class="sub">${q.src === 'vencido' ? '<span class="badge warn">vencido</span>' : `devengado a hoy</span><span class="sub">el ${date(due).slice(0, 5)} cobrás ${money(held * depositFactor(inst.deposit, due), inst.quoteCcy || 'ARS')}`}</span></td>`;
   }
   if (!q) return `<td class="n"><span class="badge warn">sin precio</span></td>`;
   if (APP.view.priceEdit === inst.key) return `<td class="n"><input id="pe-in" class="n pe-in" inputmode="decimal" data-act="pe-noop" data-key="${esc(inst.key)}" value="${String(q.price).replace('.', ',')}" aria-label="Precio"></td>`;
@@ -442,7 +442,7 @@ function posTable(app, c, all) {
       <td class="sym-cell"><b>${esc(label(x.inst))}</b>${x.inst.name && x.inst.type !== 'GOLD' && !isDeposit(x.inst) ? `<span class="sub">${esc(x.inst.name)}</span>` : ''}${byAsset || combined ? `<span class="sub">${[...(byAsset ? [TYPES[x.inst.type].label] : []), ...(combined ? x.pfs.map((p) => p?.name) : [])].map(esc).join(' · ')}</span>` : ''}</td>
       ${qtyCell(x.inst, x.qty)}
       ${col.avg && isDeposit(x.inst) ? '<td class="n faint">—</td>' : ''}${col.avg && (x.noCost.length || own) ? costCell(s, x, own, nccy) : col.avg && !isDeposit(x.inst) ? `<td class="n">${money(avg, nccy)}${TYPES[x.inst.type].basis === 100 ? ' c/100' : ''}</td>` : ''}
-      ${col.price ? priceCell(x.inst, x.quote, x.pf) : ''}
+      ${col.price ? priceCell(x.inst, x.quote, x.pf, x.qty) : ''}
       ${col.value ? valueCell(x.value) : ''}
       ${col.pnl ? pnlCell(x.pnl, x.pct || {}) : ''}
       ${col.bar ? bars3(x.pnl && x.pct, maxPct) : ''}
