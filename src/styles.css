@@ -271,6 +271,9 @@ dialog::backdrop { background: rgba(0,0,0,0.55); }
 .list-plain li { padding: 6px 0; border-bottom: 1px solid var(--border-soft); display: flex; gap: 10px; align-items: baseline; }
 .list-plain li:last-child { border-bottom: 0; }
 
+.origin { color: var(--faint); margin-right: 6px; cursor: help; }
+.origin svg { vertical-align: -2px; }
+
 /* importar del broker */
 input[type="file"] { padding: 5px 10px !important; }
 #imp { margin-top: 14px; display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }

@@ -6,7 +6,7 @@ import { AR_TYPES, planMoves, planStatement, applyMoves, applyStatement, undoImp
 import { market, loadArLists, ensureFxHistory } from '../core/quotes.js';
 import { kindLabel } from '../core/ledger.js';
 import { num, qty, money, esc, parse, date } from './fmt.js';
-import { label } from './views.js';
+import { label, origin } from './views.js';
 import { openModal, confirmDialog, fxFor, defaultPid, opt, pfOptions } from './forms.js';
 import { app, toast, refreshQuotes } from '../main.js';
 
@@ -152,8 +152,7 @@ export function importForm() {
     const diff = (v, bad) => (x && bad ? `<b class="warn">${v}</b>` : v);
     const uf = tx ? unitFactor(app.state.instruments[t.key]) : 1;
     const what = !tx ? `${t.kind === 'OUT' ? 'Egreso' : 'Ingreso'} · ${CASH_CONCEPTS[t.sub] || ''}` : t.kind === 'INCOME' ? FLOW_TYPES[t.sub] : kindLabel(t);
-    const from = imported.has(t.id) ? 'importado' : 'manual';
-    return `<tr class="imp-mine"><td>${lead}<span class="sub">${from}</span></td><td>${diff(date(p.date), x?.date !== p.date)}</td><td>${esc(what)}</td>
+    return `<tr class="imp-mine"><td>${lead}</td><td style="white-space:nowrap">${origin(imported, t.id)}${diff(date(p.date), x?.date !== p.date)}</td><td>${esc(what)}</td>
       <td>${tx ? `<b>${esc(label(app.state.instruments[t.key]))}</b>` : `<span class="small muted">${esc(t.note || '')}</span>`}</td>
       <td class="n">${t.qty ? diff(qty(t.qty), x?.qty && Math.abs(x.qty - t.qty) > 1e-6) : ''}</td>
       <td class="n">${t.qty ? diff(money(t.price, t.ccy, 2), x?.unit && Math.abs(x.unit / uf - t.price) > 0.005) : ''}</td>

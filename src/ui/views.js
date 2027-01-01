@@ -496,8 +496,13 @@ function posTable(app, c, all) {
   </div>`;
 }
 
-// Origen de una operación o movimiento, debajo de la fecha
-const origin = (imp, id) => { const b = imp.get(id); return b ? `<span class="sub" title="${esc(b.file)}, importado el ${date(b.date)}">importado</span>` : '<span class="sub">manual</span>'; };
+// Origen de una operación o movimiento: ícono antes de la fecha, con el detalle al pasar el mouse
+const ORIGIN_SVG = { in: '<path d="M8 2v8M4.5 6.5 8 10l3.5-3.5M2.5 13.5h11"/>', hand: '<path d="M10.5 3 13 5.5 5.5 13H3v-2.5z"/>' };
+export const origin = (imp, id) => {
+  const b = imp.get(id);
+  const tip = b ? `Importado de ${b.file} el ${date(b.date)}` : 'Manual';
+  return `<span class="origin" role="img" title="${esc(tip)}" aria-label="${esc(tip)}"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${ORIGIN_SVG[b ? 'in' : 'hand']}</svg></span>`;
+};
 
 // ── Operaciones ───────────────────────────────────────────────────────────
 function tabOperaciones(app, c) {
@@ -525,7 +530,7 @@ function tabOperaciones(app, c) {
         const kind = t.kind === 'INCOME' ? FLOW_TYPES[t.sub] || 'Cobro' : kindLabel(t);
         const total = t.kind === 'INCOME' ? incomeAmount(t) : t.qty * t.price * uf + (t.kind === 'BUY' ? 1 : -1) * (Number(t.fee) || 0);
         return `<tr>
-          <td>${date(t.date)}${origin(imp, t.id)}</td><td>${esc(pfName(t.pid))}</td>
+          <td style="white-space:nowrap">${origin(imp, t.id)}${date(t.date)}</td><td>${esc(pfName(t.pid))}</td>
           <td><span class="badge ${t.kind === 'BUY' ? 'pos' : t.kind === 'SELL' ? 'neg' : ''}">${esc(kind)}</span></td>
           <td><b>${esc(label(inst))}</b></td>
           <td class="small muted">${esc(TYPES[inst.type].label)}</td>
@@ -580,7 +585,7 @@ function cashMovesCard(s, c) {
       const a = accs.get(m.cashId);
       const pf = s.portfolios.find((p) => p.id === a.pid)?.name || '';
       const v = m.v;
-      return `<tr class="click" data-act="${m.act}" data-id="${m.id}"><td>${date(m.date)}${origin(imp, m.id)}</td><td>${esc(pf)} · ${esc(a.label || 'Saldo')}</td><td>${esc(m.what)}</td>
+      return `<tr class="click" data-act="${m.act}" data-id="${m.id}"><td style="white-space:nowrap">${origin(imp, m.id)}${date(m.date)}</td><td>${esc(pf)} · ${esc(a.label || 'Saldo')}</td><td>${esc(m.what)}</td>
         <td class="n ${v < 0 ? 'neg' : 'pos'}">${v < 0 ? '−' : '+'}${money(Math.abs(v), a.ccy)}</td><td class="small muted">${esc(m.note || '')}</td></tr>`;
     }).join('')}
   </tbody></table></div></div>`;
