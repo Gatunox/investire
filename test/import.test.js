@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { xlsx, MOVES, STATEMENT } from './ppi-fixture.js';
 import { emptyState, cashBalance } from '../src/core/model.js';
 import { runLedger } from '../src/core/ledger.js';
+import { valuePositions, mergeByInstrument } from '../src/core/valuation.js';
+import { buildReport } from '../src/core/report.js';
 import { market, arBase, mergeArTwins } from '../src/core/quotes.js';
 import { readXlsx } from '../src/core/xlsx.js';
 import { parsePPI, cellNum, cellDate } from '../src/core/ppi.js';
@@ -215,4 +217,27 @@ test('ajustar el saldo inicial deja la cuenta igual que el broker', async () => 
   for (const [c, v] of Object.entries(rep)) close(appBalance(s, 'p', c, '2026-12-24'), v);
   undoImport(s, b.id);
   close(s.cash.find((c) => c.id === 'ARS').amount, 0);
+});
+
+test('estado de cuenta sin precio de compra: queda en blanco y no inventa ganancia', async () => {
+  const s = setup();
+  const st = parsePPI(await readXlsx(xlsx(STATEMENT)));
+  const fx = { mep: 1000, ccl: 1000 };
+  applyStatement(s, 'p', st, planStatement(s, 'p', st, st.date).rows, [], { date: st.date, fxOf: () => fx });
+  assert.ok(s.txs.every((t) => t.price === null));
+  const t = s.txs.find((x) => x.key === 'STOCK_AR:PAMP');
+  const rows = () => valuePositions(s, runLedger(s, { fxFallback: fx }).positions, s.quotes.prices, fx);
+  const pamp = () => rows().find((r) => r.inst.symbol === 'PAMP');
+  assert.equal(pamp().pnl, null);
+  close(pamp().value.ARS, 815900);
+  assert.equal(mergeByInstrument(rows())[0].pnl, null);
+  // una venta parcial tampoco informa ganancia realizada
+  s.txs.push({ id: 'v', pid: 'p', key: t.key, kind: 'SELL', date: '2026-12-20', qty: 64, price: 5000, fee: 0, ccy: 'ARS', fx });
+  assert.equal(runLedger(s).events.at(-1).realized, null);
+  assert.equal(pamp().pos.realized.ARS, 0);
+  const rep = buildReport(s, 2026, null, { fx, prices: s.quotes.prices });
+  assert.deepEqual([rep.totals.cost.ARS, rep.totals.realized.ARS, rep.noCost.length], [0, 0, 3]);
+  t.price = 4000;
+  close(pamp().pnl.ARS, 100 * 975);
+  close(pamp().pos.realized.ARS, 64 * 1000);
 });

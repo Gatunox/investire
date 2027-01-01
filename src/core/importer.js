@@ -290,7 +290,7 @@ export function planStatement(state, pid, parsed, date, types = {}) {
   return { rows, cash, appOnly };
 }
 
-// rows: filas de planStatement (con `cost` si se cargó el precio de compra); ccys: saldos a cargar
+// rows: filas de planStatement (con `cost` si se sabe el precio de compra; si no, queda en blanco); ccys: saldos a cargar
 export function applyStatement(state, pid, parsed, rows, ccys, { date, file = '', fxOf = () => null } = {}) {
   const pf = state.portfolios.find((p) => p.id === pid);
   const fresh = !state.txs.some((t) => t.pid === pid);
@@ -300,7 +300,7 @@ export function applyStatement(state, pid, parsed, rows, ccys, { date, file = ''
     const id = uid();
     // con la antigüedad promedio, el costo en dólares sale del TC de cuando se compró
     const fx = fxOf(r.days ? addDays(date, -r.days) : date);
-    state.txs.push({ id, pid, kind: 'BUY', key: inst.key, date, qty: r.qty, price: r.cost || r.price, fee: 0, ccy: r.ccy, fx, note: '', initial: true });
+    state.txs.push({ id, pid, kind: 'BUY', key: inst.key, date, qty: r.qty, price: r.cost || null, fee: 0, ccy: r.ccy, fx, note: '', initial: true });
     b.ids.push(id);
     b.n++;
     seedPrice(state, inst, r.price, r.ccy);

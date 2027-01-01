@@ -8,6 +8,7 @@
 //   basis    = dinero neto puesto en la posición (negativo si se cobró prima)
 //   realized = -(costo retirado + flujo de cierre)
 //   unrealized = valor de mercado (con signo) - basis
+//   noCost   = cargas iniciales sin precio de compra (price null): mientras haya, no se informa ganancia
 import { conv, add, sub, scale, neg, ZERO } from './fx.js';
 import { unitFactor, incomeAmount } from './model.js';
 
@@ -46,7 +47,7 @@ export function runLedger(state, opts = {}) {
     const id = `${tx.pid}|${tx.key}`;
     let pos = positions.get(id);
     if (!pos) {
-      pos = { id, pid: tx.pid, key: tx.key, qty: 0, basis: { ...ZERO }, realized: { ...ZERO }, income: { ...ZERO }, fees: { ...ZERO }, firstDate: tx.date };
+      pos = { id, pid: tx.pid, key: tx.key, qty: 0, basis: { ...ZERO }, realized: { ...ZERO }, income: { ...ZERO }, fees: { ...ZERO }, noCost: [], firstDate: tx.date };
       positions.set(id, pos);
     }
     const fx = tx.fx && tx.fx.mep && tx.fx.ccl ? tx.fx : fxFallback;
@@ -84,9 +85,10 @@ export function runLedger(state, opts = {}) {
       realized = neg(add(removed, flow));
       pos.basis = sub(pos.basis, removed);
       pos.qty += closeQty;
-      pos.realized = add(pos.realized, realized);
+      if (pos.noCost.length) realized = null;
+      else pos.realized = add(pos.realized, realized);
       rest = dq - closeQty;
-      if (Math.abs(pos.qty) < EPS) { pos.qty = 0; pos.basis = { ...ZERO }; }
+      if (Math.abs(pos.qty) < EPS) { pos.qty = 0; pos.basis = { ...ZERO }; pos.noCost = []; }
     }
 
     // parte que abre o aumenta
@@ -94,11 +96,12 @@ export function runLedger(state, opts = {}) {
       const share = Math.abs(rest) / Math.abs(dq);
       pos.basis = add(pos.basis, conv(rest * price * uf + fee * share, tx.ccy, fx));
       pos.qty += rest;
+      if (tx.price === null) pos.noCost.push(tx.id);
     }
 
     events.push({
       tx, inst, kind: tx.kind,
-      gross: conv(Math.abs(dq) * price * uf, tx.ccy, fx),
+      gross: tx.price === null ? null : conv(Math.abs(dq) * price * uf, tx.ccy, fx),
       fee: feeT,
       realized,
       approxFx,

@@ -184,7 +184,7 @@ function kpiCard(c, ccy) {
       <dt>Inversiones</dt><dd>${money(t.invested[ccy], ccy)}</dd>
       <dt>Efectivo</dt><dd>${money(t.cash[ccy], ccy)}</dd>
       <dt>Costo</dt><dd>${money(t.cost[ccy], ccy)}</dd>
-      <dt>Ganancia no realizada</dt><dd class="${cls(t.pnl[ccy])}">${signed(t.pnl[ccy], ccy)} <span class="small">${pct(p)}</span></dd>
+      <dt>Ganancia no realizada</dt>${c.rows.some((r) => r.pnl) || !t.noCost.length ? `<dd class="${cls(t.pnl[ccy])}">${signed(t.pnl[ccy], ccy)} <span class="small">${pct(p)}</span></dd>` : '<dd>—</dd>'}
       <dt>Hoy</dt><dd class="${cls(t.day[ccy])}">${signed(t.day[ccy], ccy)} <span class="small">${pct(dayPct)}</span></dd>
       <dt>Realizado + cobros</dt><dd class="${cls(t.realized[ccy])}">${signed(t.realized[ccy], ccy)}</dd>
     </dl>
@@ -215,7 +215,7 @@ const assetOf = (i) => (['CEDEAR', 'STOCK_US', 'STOCK_AR'].includes(i.type) ? i.
 function pnlChart(app, c) {
   const b = basis(app);
   const by = new Map();
-  for (const x of c.groups.filter((y) => y.hasValue)) {
+  for (const x of c.groups.filter((y) => y.hasValue && y.pnl)) {
     const k = assetOf(x.inst);
     const a = by.get(k);
     by.set(k, a ? { ...a, n: a.n + 1, pnl: add(a.pnl, x.pnl), basis: add(a.basis, x.basis) } : { inst: x.inst, n: 1, pnl: x.pnl, basis: x.basis, pct: x.pct });
@@ -311,6 +311,8 @@ function banners(c) {
     out.push(`<div class="note w" style="margin-bottom:14px">${last} Tus datos viven sólo en este navegador: si se borran los datos del sitio o cambiás de equipo, se pierden.
       <a href="#" data-act="export">Descargar respaldo</a> · <a href="#" data-act="backup-later">Recordarme en ${BACKUP_SNOOZE} días</a></div>`);
   }
+  const nc = [...new Set(c.totals.noCost.map((r) => label(r.inst)))];
+  if (nc.length) out.push(`<div class="note w" style="margin-bottom:14px">${nc.length} activo${nc.length > 1 ? 's' : ''} sin precio de compra (no suman al costo ni a la ganancia): ${nc.slice(0, 8).map(esc).join(', ')}${nc.length > 8 ? '…' : ''}. Completalo en <a href="#" data-act="tab" data-tab="posiciones">Posiciones</a>, columna Precio prom.</div>`);
   const miss = c.totals.missing;
   if (miss.length) {
     const names = [...new Set(miss.map((r) => label(r.inst)))];
@@ -398,6 +400,14 @@ function posCcySeg(all) {
   return `<span class="seg" title="Monedas a mostrar">${all.map((k) => `<button class="${SHOW.includes(k) ? 'on' : ''}" data-act="pos-ccy" data-ccy="${k}" aria-pressed="${SHOW.includes(k)}">${CCY_LABEL[k]}</button>`).join('')}</span>`;
 }
 
+// Carga inicial sin precio de compra: se completa en la misma celda, en la moneda de la carga
+function costCell(s, x) {
+  if (x.noCost.length > 1) return '<td class="n"><span class="badge warn" title="Hay más de una carga sin precio de compra: tocá la fila para editarlas">falta</span></td>';
+  const t = s.txs.find((y) => y.id === x.noCost[0]);
+  const per = TYPES[x.inst.type].basis === 100 ? ' c/100' : '';
+  return `<td class="n"><input id="cost-${t.id}" class="n cost-in" inputmode="decimal" data-act="pe-noop" data-id="${t.id}" placeholder="falta" aria-label="Precio de compra de ${esc(label(x.inst))}"><span class="sub">${CCY_LABEL[t.ccy]}${per}</span></td>`;
+}
+
 function posTable(app, c, all) {
   const s = app.state;
   const combined = !c.pids || c.pids.size > 1;
@@ -409,8 +419,8 @@ function posTable(app, c, all) {
 
   // filas: agrupadas por instrumento o detalladas por cartera
   let items = split
-    ? c.rows.map((r) => ({ inst: r.inst, pf: r.pf, pfs: [r.pf], qty: r.pos.qty, basis: r.pos.basis, value: r.value, pnl: r.pnl, pct: r.pct, quote: r.quote, key: r.pos.id }))
-    : c.groups.map((g) => ({ inst: g.inst, pf: g.pfs[0], pfs: g.pfs, qty: g.qty, basis: g.basis, value: g.hasValue ? g.value : null, pnl: g.hasValue ? g.pnl : null, pct: g.pct, quote: g.quote, key: g.inst.key }));
+    ? c.rows.map((r) => ({ inst: r.inst, pf: r.pf, pfs: [r.pf], qty: r.pos.qty, basis: r.pos.basis, noCost: r.pos.noCost, value: r.value, pnl: r.pnl, pct: r.pct, quote: r.quote, key: r.pos.id }))
+    : c.groups.map((g) => ({ inst: g.inst, pf: g.pfs[0], pfs: g.pfs, qty: g.qty, basis: g.basis, noCost: g.noCost, value: g.hasValue ? g.value : null, pnl: g.hasValue ? g.pnl : null, pct: g.pct, quote: g.quote, key: g.inst.key }));
   if (tf) items = items.filter((x) => x.inst.type === tf);
   const t = c.totals;
   const byAsset = s.settings.ui.posGroup === 'asset';
@@ -428,7 +438,7 @@ function posTable(app, c, all) {
     return `<tr class="click" data-act="inst-open" data-key="${esc(x.inst.key)}">
       <td class="sym-cell"><b>${esc(label(x.inst))}</b>${x.inst.name && x.inst.type !== 'GOLD' && !isDeposit(x.inst) ? `<span class="sub">${esc(x.inst.name)}</span>` : ''}${byAsset || combined ? `<span class="sub">${[...(byAsset ? [TYPES[x.inst.type].label] : []), ...(combined ? x.pfs.map((p) => p?.name) : [])].map(esc).join(' · ')}</span>` : ''}</td>
       ${qtyCell(x.inst, x.qty)}
-      ${col.avg && isDeposit(x.inst) ? '<td class="n faint">—</td>' : ''}${col.avg && !isDeposit(x.inst) ? `<td class="n">${money(avg, nccy)}${TYPES[x.inst.type].basis === 100 ? ' c/100' : ''}</td>` : ''}
+      ${col.avg && isDeposit(x.inst) ? '<td class="n faint">—</td>' : ''}${col.avg && x.noCost.length ? costCell(s, x) : col.avg && !isDeposit(x.inst) ? `<td class="n">${money(avg, nccy)}${TYPES[x.inst.type].basis === 100 ? ' c/100' : ''}</td>` : ''}
       ${col.price ? priceCell(x.inst, x.quote, x.pf) : ''}
       ${col.value ? valueCell(x.value) : ''}
       ${col.pnl ? pnlCell(x.pnl, x.pct || {}) : ''}
@@ -436,7 +446,7 @@ function posTable(app, c, all) {
       ${col.weight ? (x.value ? w(x.value.MEP) : '<td></td>') : ''}
     </tr>`;
   };
-  const sumOf = (list) => list.reduce((a, x) => (x.value ? { v: add(a.v, x.value), p: add(a.p, x.pnl), c: add(a.c, x.basis) } : a), { v: { ...ZERO }, p: { ...ZERO }, c: { ...ZERO } });
+  const sumOf = (list) => list.reduce((a, x) => (x.value ? { v: add(a.v, x.value), ...(x.pnl ? { p: add(a.p || ZERO, x.pnl), c: add(a.c, x.basis) } : { p: a.p, c: a.c }) } : a), { v: { ...ZERO }, p: null, c: { ...ZERO } });
   // orden alfabético por ticker; a igual ticker, por tipo y cartera
   const key = (x) => [label(x.inst), TYPES[x.inst.type].label, x.pfs.map((p) => p?.name || '').join()];
   const byName = (a, z) => { const ka = key(a), kz = key(z); for (let i = 0; i < ka.length; i++) { const d = ka[i].localeCompare(kz[i], 'es', { numeric: true }); if (d) return d; } return 0; };
@@ -445,7 +455,7 @@ function posTable(app, c, all) {
     list.sort(byName);
     if (byAsset && list.length === 1) return row(list[0]);
     const sub = sumOf(list);
-    const subPct = Object.fromEntries(CCYS.map((k) => [k, sub.c[k] ? (sub.p[k] / Math.abs(sub.c[k])) * 100 : null]));
+    const subPct = Object.fromEntries(CCYS.map((k) => [k, sub.p && sub.c[k] ? (sub.p[k] / Math.abs(sub.c[k])) * 100 : null]));
     return `<tr><td colspan="${ncols}" style="padding-top:14px"><b>${esc(title)}</b> <span class="muted small">${list.length}</span></td></tr>
       ${list.map(row).join('')}
       <tr class="muted"><td colspan="${lead}" class="small">Subtotal ${esc(title)}</td>${col.value ? valueCell(sub.v, 'small') : ''}${col.pnl ? pnlCell(sub.p, subPct) : ''}${col.bar ? '<td></td>' : ''}${col.weight ? w(sub.v.MEP, 'small') : ''}</tr>`;
@@ -490,7 +500,7 @@ function posTable(app, c, all) {
         ${col.value ? '<th class="n">Valor</th>' : ''}
         ${col.pnl ? '<th class="n">Ganancia / pérdida</th>' : ''}${col.bar ? '<th></th>' : ''}${col.weight ? '<th class="n">Peso</th>' : ''}</tr></thead>
       <tbody>${sections}${cashSection}</tbody>
-      <tfoot><tr><td colspan="${lead}">Total inversiones</td>${col.value ? valueCell(t.invested) : ''}${col.pnl ? pnlCell(t.pnl, tPct) : ''}${col.bar ? '<td></td>' : ''}${col.weight ? w(t.invested.MEP) : ''}</tr>
+      <tfoot><tr><td colspan="${lead}">Total inversiones</td>${col.value ? valueCell(t.invested) : ''}${col.pnl ? pnlCell(c.rows.some((r) => r.pnl) ? t.pnl : null, tPct) : ''}${col.bar ? '<td></td>' : ''}${col.weight ? w(t.invested.MEP) : ''}</tr>
       ${cashRows.length ? `<tr><td colspan="${lead}">Total con efectivo</td>${col.value ? valueCell(add(t.invested, t.cash)) : ''}${col.pnl ? '<td></td>' : ''}${col.bar ? '<td></td>' : ''}${col.weight ? '<td class="n">100%</td>' : ''}</tr>` : ''}</tfoot>
     </table></div>` : '<p class="muted">No hay posiciones abiertas.</p>'}
   </div>`;
@@ -540,9 +550,9 @@ function tabOperaciones(app) {
           <td><b>${esc(label(inst))}</b></td>
           <td class="small muted">${esc(TYPES[inst.type].label)}</td>
           <td class="n">${t.kind === 'INCOME' ? '' : qty(t.qty)}</td>
-          <td class="n">${t.kind === 'INCOME' ? '' : money(t.price, t.ccy)}</td>
+          <td class="n">${t.kind === 'INCOME' ? '' : t.price === null ? '<span class="badge warn">falta</span>' : money(t.price, t.ccy)}</td>
           <td class="n">${t.fee ? money(t.fee, t.ccy) : ''}</td>
-          <td class="n">${money(total, t.ccy)}</td>
+          <td class="n">${money(t.price === null ? null : total, t.ccy)}</td>
           <td class="n small muted">${t.fx?.mep ? `${num(t.fx.mep, 0)} / ${num(t.fx.ccl, 0)}` : '<span class="warn" title="Se usa el TC actual">actual</span>'}</td>
           <td class="small muted">${esc(t.note || '')}</td>
           <td style="white-space:nowrap"><button class="ghost" data-act="tx-edit" data-id="${t.id}" title="Editar">✎</button><button class="ghost" data-act="tx-del" data-id="${t.id}" title="Borrar">✕</button></td>
@@ -656,7 +666,7 @@ function tabReporte(app, c) {
   const pfName = (id) => s.portfolios.find((p) => p.id === id)?.name || '';
   const evRow = (e, withPnl) => `<tr><td>${date(e.tx.date)}</td><td>${esc(pfName(e.tx.pid))}</td><td><b>${esc(label(e.inst))}</b> <span class="faint small">${TYPES[e.inst.type].label}</span></td>
     <td class="n">${qty(e.tx.qty)}</td><td class="n">${money(e.tx.price, e.tx.ccy)}</td><td class="n">${e.tx.fee ? money(e.tx.fee, e.tx.ccy) : ''}</td>
-    ${CCYS.map((k) => `<td class="n">${money(e.gross[k], k)}</td>`).join('')}
+    ${CCYS.map((k) => `<td class="n">${money(e.gross?.[k], k)}</td>`).join('')}
     ${withPnl ? CCYS.map((k) => `<td class="n ${cls(e.realized?.[k])}">${e.realized ? signed(e.realized[k], k) : ''}</td>`).join('') : ''}</tr>`;
   const ccyHead = CCYS.map((k) => `<th class="n">${CCY_LABEL[k]}</th>`).join('');
   const sumRow = (lbl, v, signedV) => `<tr><td>${lbl}</td>${CCYS.map((k) => `<td class="n ${signedV ? cls(v[k]) : ''}">${signedV ? signed(v[k], k) : money(v[k], k)}</td>`).join('')}</tr>`;
@@ -674,6 +684,7 @@ function tabReporte(app, c) {
     <p class="small muted">Tenencia valuada al 31/12/${year} con ${srcTxt}. TC: MEP $ ${num(r.basis.fx?.mep, 2)} · CCL $ ${num(r.basis.fx?.ccl, 2)}. Costo promedio ponderado; cada operación convertida con el TC de su fecha.</p>
     ${r.basis.source === 'current' ? `<div class="note w" style="margin-top:8px">Para un reporte exacto cargá los precios y el tipo de cambio al 31/12 con el botón <b>Precios y TC al 31/12</b>. La app guarda una foto diaria de precios: si la abrís el 31/12, ya queda registrada.</div>` : ''}
     ${r.missing.length ? `<div class="note w" style="margin-top:8px">Sin precio al cierre: ${r.missing.map((x) => esc(label(x.inst))).join(', ')}.</div>` : ''}
+    ${r.noCost.length ? `<div class="note w" style="margin-top:8px">Sin precio de compra (no suman al costo ni a la ganancia): ${r.noCost.map((x) => esc(label(x.inst))).join(', ')}.</div>` : ''}
 
     <h3>Resumen</h3>
     <div class="tbl-wrap"><table><thead><tr><th></th>${ccyHead}</tr></thead><tbody>

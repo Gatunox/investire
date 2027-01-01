@@ -363,4 +363,4 @@ button.ico { display: inline-flex; align-items: center; gap: 6px; }
 .lock-err { color: var(--neg); min-height: 1.2em; }
 /* lápiz para editar un precio manual en Posiciones */
 button.pe { padding: 0 4px; margin-left: 2px; font-size: 0.75rem; line-height: 1; }
-input.pe-in { width: 110px; padding: 3px 6px; }
+input.pe-in, input.cost-in { width: 110px; padding: 3px 6px; }

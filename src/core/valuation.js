@@ -23,7 +23,7 @@ export function valuePositions(state, positions, prices, fx, asOf = today()) {
         day = { ARS: value.ARS * k, MEP: value.MEP * k, CCL: value.CCL * k };
       }
     }
-    const pnl = value ? sub(value, pos.basis) : null;
+    const pnl = value && !pos.noCost.length ? sub(value, pos.basis) : null;
     rows.push({ pos, inst, pf, quote: q || null, value, pnl, day, pct: pnl ? pctOf(pnl, pos.basis) : null });
   }
   return rows;
@@ -56,17 +56,18 @@ export function mergeByInstrument(rows) {
   for (const r of rows) {
     let g = m.get(r.inst.key);
     if (!g) {
-      g = { inst: r.inst, quote: r.quote, qty: 0, basis: { ...ZERO }, value: { ...ZERO }, pnl: { ...ZERO }, day: { ...ZERO }, hasValue: true, pfs: [], rows: [] };
+      g = { inst: r.inst, quote: r.quote, qty: 0, basis: { ...ZERO }, value: { ...ZERO }, pnl: { ...ZERO }, day: { ...ZERO }, hasValue: true, noCost: [], pfs: [], rows: [] };
       m.set(r.inst.key, g);
     }
     g.qty += r.pos.qty;
     g.basis = add(g.basis, r.pos.basis);
-    if (r.value) { g.value = add(g.value, r.value); g.pnl = add(g.pnl, r.pnl); } else g.hasValue = false;
+    g.noCost = g.noCost.concat(r.pos.noCost);
+    if (r.value) { g.value = add(g.value, r.value); g.pnl = g.pnl && r.pnl && add(g.pnl, r.pnl); } else g.hasValue = false;
     if (r.day) g.day = add(g.day, r.day);
     g.pfs.push(r.pf);
     g.rows.push(r);
   }
-  for (const g of m.values()) g.pct = pctOf(g.pnl, g.basis);
+  for (const g of m.values()) g.pct = g.pnl && pctOf(g.pnl, g.basis);
   return [...m.values()];
 }
 

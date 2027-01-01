@@ -376,3 +376,29 @@ test('borrar todo: sólo lo que está a la vista, y previa confirmación', async
   app.view.txFilter = '';
   app.render();
 });
+
+test('sin precio de compra: Posiciones muestra la casilla en blanco y al completarla calcula la ganancia', async () => {
+  const t = app.state.txs.find((x) => x.kind === 'BUY' && app.state.instruments[x.key].type === 'CEDEAR' && app.state.txs.filter((y) => y.key === x.key).length === 1);
+  Object.assign(t, { initial: true, price: null, fee: 0 });
+  delete t.cashId;
+  app.state.selection = [t.pid];
+  app.render();
+  for (const id of ['operaciones', 'reporte', 'resumen', 'posiciones']) { await tab(id); assert.doesNotMatch(main(), /NaN|undefined/, id); }
+  assert.match(main(), /1 activo sin precio de compra/);
+  const inp = $(`#cost-${t.id}`);
+  assert.equal(inp.value, '');
+  assert.equal(inp.closest('tr').querySelectorAll('.stack3 .pos, .stack3 .neg').length, 0);
+  inp.value = '1.234,5';
+  inp.dispatchEvent(new Event('focusout', { bubbles: true }));
+  await tick(20);
+  assert.equal(t.price, 1234.5);
+  assert.equal($(`#cost-${t.id}`), null);
+  assert.doesNotMatch(main(), /sin precio de compra/);
+  // desde el formulario también se puede dejar en blanco
+  await tab('operaciones');
+  await click(`[data-act="tx-edit"][data-id="${t.id}"]`);
+  fill('price', '');
+  await submit();
+  assert.equal($('#modal').open, false, toastText());
+  assert.equal(app.state.txs.find((x) => x.id === t.id).price, null);
+});

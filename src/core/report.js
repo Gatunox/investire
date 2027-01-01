@@ -51,9 +51,10 @@ export function buildReport(state, year, pids, current) {
   const amortTotal = sum(income.filter((e) => e.tx.sub === 'AMORT'), 'cash');
   const fees = sum(inYear, 'fee');
   const value = sumBy(holdings, 'value');
-  const cost = holdings.reduce((a, r) => add(a, r.pos.basis), { ...ZERO });
+  const cost = holdings.reduce((a, r) => (r.pos.noCost.length ? a : add(a, r.pos.basis)), { ...ZERO });
   const unrealized = sumBy(holdings, 'pnl');
   const missing = holdings.filter((r) => !r.value);
+  const noCost = holdings.filter((r) => r.pos.noCost.length);
 
   const cashItems = (basis.cash || state.cash.map((c) => ({ ...c, amount: cashBalance(state, c) }))).filter((c) => !pids || pids.has(c.pid));
   const cfx = cashFx(basis.fx, state.settings);
@@ -63,7 +64,7 @@ export function buildReport(state, year, pids, current) {
   }, { ...ZERO });
 
   return {
-    year, basis, buys, sells, income, holdings, altas, bajas, missing,
+    year, basis, buys, sells, income, holdings, altas, bajas, missing, noCost,
     cashItems, cashFromSnapshot: !!basis.cash,
     totals: { realized, income: incomeTotal, amort: amortTotal, fees, value, cost, unrealized, cash, total: add(value, cash) },
   };

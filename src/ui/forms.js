@@ -548,7 +548,8 @@ function saveTx(f, existing, inst0) {
       if (!tx.feeMode) throw new Error('Elegí qué comisión aplica a esta operación');
     }
     if (!(tx.qty > 0)) throw new Error('Falta la cantidad');
-    if (kind !== 'EXPIRE' && !Number.isFinite(tx.price)) throw new Error('Falta el precio');
+    if (initial && val(f, 'price').trim() === '') tx.price = null; // no se sabe a cuánto se compró
+    if (kind !== 'EXPIRE' && tx.price !== null && !Number.isFinite(tx.price)) throw new Error('Falta el precio');
     if (kind === 'EXPIRE' && existing?.sub) tx.sub = existing.sub;
   }
   if (initial) { tx.initial = true; tx.fee = 0; }

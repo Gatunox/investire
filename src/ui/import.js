@@ -6,7 +6,7 @@ import { parseBalanz } from '../core/balanz.js';
 import { AR_TYPES, planMoves, planStatement, applyMoves, applyStatement, undoImport, importedIds, reportedBalances, appBalance, squareCash, oversold } from '../core/importer.js';
 import { market, loadArLists, ensureFxHistory } from '../core/quotes.js';
 import { kindLabel } from '../core/ledger.js';
-import { num, qty, money, esc, parse, date } from './fmt.js';
+import { qty, money, esc, parse, date } from './fmt.js';
 import { label, origin } from './views.js';
 import { openModal, confirmDialog, fxFor, defaultPid, opt, pfOptions } from './forms.js';
 import { app, toast, refreshQuotes } from '../main.js';
@@ -209,14 +209,14 @@ export function importForm() {
     const n = plan.rows.filter((r) => r.status === 'new' && stOn('p' + r.n, r.status)).length + plan.cash.filter((c) => stOn('c' + c.ccy, c.status)).length;
     box.innerHTML = `<p class="imp-sum"><b>Estado de cuenta de ${parsed.broker}</b></p>
       <div class="form"><label class="f">Fecha del informe<input type="date" name="stdate" value="${ui.date}">${parsed.date ? '' : '<span class="hint warn">No la encontré en el archivo: revisala</span>'}</label>
-      <p class="small muted s3">${parsed.broker === 'Balanz' ? 'Carga las tenencias a esa fecha, con tu precio promedio de compra. El archivo no trae el efectivo ni las cauciones: cargá el saldo de cada cuenta en Efectivo. Los fondos entran como "Otro", con precio manual.' : 'Carga las tenencias y los saldos a esa fecha. El informe no dice a cuánto compraste: si no completás el precio de compra se usa el del informe, y la ganancia se cuenta desde esa fecha.'}</p></div>
+      <p class="small muted s3">${parsed.broker === 'Balanz' ? 'Carga las tenencias a esa fecha, con tu precio promedio de compra. El archivo no trae el efectivo ni las cauciones: cargá el saldo de cada cuenta en Efectivo. Los fondos entran como "Otro", con precio manual.' : 'Carga las tenencias y los saldos a esa fecha. El informe no dice a cuánto compraste: completá el precio de compra acá o después en Posiciones. Mientras esté en blanco no se calcula la ganancia de ese activo.'}</p></div>
       ${typePickers(type.map((r) => [r.sym, r.name]))}
       <h3>Tenencias</h3>
       <div class="tbl-wrap"><table><thead><tr><th></th><th>Activo</th><th class="n">Según ${parsed.broker}</th><th class="n">En la app</th><th class="n">Precio del informe</th><th class="n">Precio de compra</th></tr></thead><tbody>
       ${plan.rows.map((r) => `<tr><td>${r.status === 'diff' ? '≠' : mark('p' + r.n, r.status)}</td><td><b>${esc(r.inst.symbol)}</b><span class="sub">${esc([r.inst.type && TYPES[r.inst.type].label, r.sym !== r.inst.symbol && `en ${parsed.broker} ${r.sym}`, r.name].filter(Boolean).join(' · '))}</span></td>
         <td class="n">${qty(r.qty)}</td><td class="n">${r.status === 'diff' ? `<b class="warn">${qty(r.held)}</b>` : r.held ? qty(r.held) : '—'}</td>
         <td class="n">${money(r.price, r.ccy, 2)}<span class="sub">${CCY_LABEL[r.ccy]}${r.inst.type && TYPES[r.inst.type].basis === 100 ? ' · cada 100' : ''}</span></td>
-        <td class="n">${r.status === 'new' ? `<input class="n" data-cost="${r.n}" inputmode="decimal" placeholder="${esc(num(r.price, 2))}" value="${cost(r) ? esc(String(cost(r)).replace('.', ',')) : ''}" aria-label="Precio de compra">` : ''}</td></tr>`).join('')}</tbody></table></div>
+        <td class="n">${r.status === 'new' ? `<input class="n" data-cost="${r.n}" inputmode="decimal" placeholder="en blanco" value="${cost(r) ? esc(String(cost(r)).replace('.', ',')) : ''}" aria-label="Precio de compra">` : ''}</td></tr>`).join('')}</tbody></table></div>
       ${diff.length ? `<p class="note w">Las marcadas con ≠ ya están en la cartera con otra cantidad y no se tocan: falta o sobra alguna operación.</p>` : ''}
       ${fold('Están en la app y no en el informe', plan.appOnly.length, `<ul class="list-plain">${plan.appOnly.map((p) => `<li><b>${esc(label(app.state.instruments[p.key]))}</b> ${qty(p.qty)}</li>`).join('')}</ul>`)}
       ${plan.cash.length ? `<h3>Efectivo</h3>

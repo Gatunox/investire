@@ -34,13 +34,13 @@ export const app = {
     const scroll = this.locked ? 0 : window.scrollY;
     const drawerScroll = root.querySelector('.drawer-body')?.scrollTop || 0;
     const focusId = document.activeElement?.id;
-    const typed = focusId === 'pe-in' ? document.activeElement.value : null; // precio a medio escribir en Posiciones
+    const typed = focusId === 'pe-in' || focusId?.startsWith('cost-') ? document.activeElement.value : null; // precio a medio escribir en Posiciones
     applyUI();
     this.rendering = true;
     root.innerHTML = renderApp(this);
     this.rendering = false;
     if (focusId) document.getElementById(focusId)?.focus();
-    if (typed != null && document.getElementById('pe-in')) document.getElementById('pe-in').value = typed;
+    if (typed != null && document.getElementById(focusId)) document.getElementById(focusId).value = typed;
     window.scrollTo(0, scroll);
     const db = root.querySelector('.drawer-body');
     if (db) db.scrollTop = drawerScroll;
@@ -69,7 +69,7 @@ export const app = {
     const cash = valueCash(this.state, pids, fx);
     const invested = sumBy(rows, 'value');
     const cashTotal = cash.reduce((a, c) => (c.missing ? a : add(a, c.value)), { ...ZERO });
-    const cost = rows.reduce((a, r) => (r.value ? add(a, r.pos.basis) : a), { ...ZERO });
+    const cost = rows.reduce((a, r) => (r.pnl ? add(a, r.pos.basis) : a), { ...ZERO });
     const realized = [...positions.values()].reduce((a, p) => add(add(a, p.realized), p.income), { ...ZERO });
     return {
       pids, fx, positions, events, rows, groups, cash,
@@ -77,6 +77,7 @@ export const app = {
         invested, cash: cashTotal, total: add(invested, cashTotal), cost,
         pnl: sumBy(rows, 'pnl'), day: sumBy(rows, 'day'), realized,
         missing: rows.filter((r) => !r.value),
+        noCost: rows.filter((r) => r.pos.noCost.length),
       },
     };
   },

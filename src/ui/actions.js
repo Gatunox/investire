@@ -342,14 +342,14 @@ export const actions = {
     const ev = (title, list, pnl) => {
       rows.push([], [title]);
       rows.push(['Fecha', 'Cartera', 'Activo', 'Cantidad', 'Precio', 'Moneda', 'Comisión', ...C.map((k) => 'Monto ' + CCY_LABEL[k]), ...(pnl ? C.map((k) => 'Resultado ' + CCY_LABEL[k]) : [])]);
-      for (const e of list) rows.push([e.tx.date, pfName(e.tx.pid), label(e.inst), e.tx.qty, e.tx.price, e.tx.ccy, e.tx.fee, ...C.map((k) => e.gross[k]), ...(pnl ? C.map((k) => e.realized?.[k]) : [])]);
+      for (const e of list) rows.push([e.tx.date, pfName(e.tx.pid), label(e.inst), e.tx.qty, e.tx.price, e.tx.ccy, e.tx.fee, ...C.map((k) => e.gross?.[k]), ...(pnl ? C.map((k) => e.realized?.[k]) : [])]);
     };
     ev('Compras', r.buys, false);
     ev('Ventas', r.sells, true);
     rows.push([], ['Cobros'], ['Fecha', 'Cartera', 'Activo', 'Concepto', 'Importe', 'Moneda', ...C.map((k) => CCY_LABEL[k])]);
     for (const e of r.income) rows.push([e.tx.date, pfName(e.tx.pid), label(e.inst), FLOW_TYPES[e.tx.sub], incomeAmount(e.tx), e.tx.ccy, ...C.map((k) => e.cash[k])]);
     rows.push([], [`Tenencia al 31/12/${year}`], ['Activo', 'Tipo', 'Cartera', 'Cantidad', 'Precio', 'Moneda precio', ...C.map((k) => 'Valor ' + CCY_LABEL[k]), ...C.map((k) => 'Costo ' + CCY_LABEL[k]), ...C.map((k) => 'No realizado ' + CCY_LABEL[k])]);
-    for (const h of r.holdings) rows.push([label(h.inst), TYPES[h.inst.type].label, h.pf?.name, h.pos.qty, h.quote?.price, h.quote?.ccy, ...C.map((k) => h.value?.[k]), ...C.map((k) => h.pos.basis[k]), ...C.map((k) => h.pnl?.[k])]);
+    for (const h of r.holdings) rows.push([label(h.inst), TYPES[h.inst.type].label, h.pf?.name, h.pos.qty, h.quote?.price, h.quote?.ccy, ...C.map((k) => h.value?.[k]), ...C.map((k) => (h.pos.noCost.length ? null : h.pos.basis[k])), ...C.map((k) => h.pnl?.[k])]);
     rows.push([], ['Altas', ...r.altas.map((k) => label(s.instruments[k]))], ['Bajas', ...r.bajas.map((k) => label(s.instruments[k]))]);
     download(`investire-reporte-${year}.csv`, csv(rows), 'text/csv');
   },
@@ -476,6 +476,21 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') endPriceEdit(e.target, false);
 });
 document.addEventListener('focusout', (e) => { if (e.target.matches?.('input.pe-in')) endPriceEdit(e.target, true); });
+
+// Precio de compra que faltaba (Posiciones): se guarda al salir de la casilla; Enter pasa a la siguiente
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || !e.target.matches?.('input.cost-in')) return;
+  const all = [...document.querySelectorAll('input.cost-in')];
+  const next = all[all.indexOf(e.target) + 1];
+  if (next) next.focus(); else e.target.blur();
+});
+document.addEventListener('focusout', (e) => {
+  if (app.rendering || !e.target.matches?.('input.cost-in')) return;
+  const v = parse(e.target.value), t = app.state.txs.find((x) => x.id === e.target.dataset.id);
+  if (!t || !(v > 0)) return;
+  t.price = v;
+  setTimeout(() => app.commit()); // después de que el foco llegó a la casilla siguiente
+});
 
 // Reordenar carteras: el color de cada una queda fijo (ci) para que no cambie al moverla
 function movePf(i, j) {
