@@ -322,6 +322,13 @@ test('importar del broker: elegir archivo, revisar, importar y deshacer', async 
   change($('#imp [data-month="2026-11"]'), false);
   assert.doesNotMatch(body(), /NFLX/);
   for (const el of $$('#imp [data-type]').map((x) => x.dataset.type)) change($(`#imp [data-type="${el}"]`), el === 'VSCVD' ? 'ON' : 'CEDEAR');
+  // lo elegido sigue a la vista y se puede corregir
+  const v = () => $('#imp [data-type="VSCVD"]');
+  const chosen = () => v().querySelector('option[selected]')?.getAttribute('value'); // happy-dom no lo refleja en .value
+  assert.equal(chosen(), 'ON');
+  change(v(), 'BOND');
+  assert.equal(chosen(), 'BOND');
+  change(v(), 'ON');
   await submit();
   assert.equal($('#modal').open, false, toastText());
   const added = app.state.txs.slice(n);

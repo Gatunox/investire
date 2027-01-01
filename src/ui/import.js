@@ -177,7 +177,7 @@ export function importForm() {
   const table = (rows) => `<div class="tbl-wrap"><table><thead><tr><th></th><th>Fecha</th><th>Movimiento</th><th>Activo / detalle</th><th class="n">Cantidad</th><th class="n">Precio</th><th class="n">Comisión</th><th class="n">Importe</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   const fold = (title, n, body) => (n ? `<details class="imp-fold"><summary>${title} <span class="muted">${n}</span></summary>${body}</details>` : '');
   const pickBox = (x) => `<input type="checkbox" data-pick="${x.n}" ${picked(x) ? 'checked' : ''} aria-label="Importar">`;
-  const typePickers = (syms) => (syms.length ? `<h3>¿Qué tipo de activo es?</h3><div class="toolbar">${syms.map(([sym, name]) => `<label class="chk small"><b>${esc(sym)}</b> ${esc(name || '')}<select data-type="${esc(sym)}"><option value="">Elegir…</option>${AR_TYPES.map((t) => opt(t, TYPES[t].label)).join('')}</select></label>`).join('')}</div>` : '');
+  const typePickers = (syms) => (syms.length ? `<h3>¿Qué tipo de activo es?</h3><div class="toolbar">${syms.map(([sym, name]) => `<label class="chk small"><b>${esc(sym)}</b> ${esc(name || '')}<select data-type="${esc(sym)}"><option value="">Elegir…</option>${AR_TYPES.map((t) => opt(t, TYPES[t].label, ui.types[sym])).join('')}</select></label>`).join('')}</div>` : '');
 
   // cargas iniciales sin precio de compra: lo que se pudo calcular y lo que falta
   function costTable(rows) {
@@ -204,7 +204,9 @@ export function importForm() {
     plan = planMoves(app.state, pid(), parsed, ui.types);
     imported = importedIds(app.state);
     const ms = months();
-    const conf = shown('conflict'), news = shown('new'), review = shown('review'), same = shown('same'), before = shown('before'), type = shown('type');
+    const conf = shown('conflict'), news = shown('new'), review = shown('review'), same = shown('same'), before = shown('before');
+    // los ya elegidos siguen a la vista, para poder corregirlos
+    const type = plan.items.filter((x) => inMonth(x.date) && (x.status === 'type' || ui.types[x.sym]));
     const only = plan.appOnly.filter((p) => inMonth(p.date));
     const costs = planCosts(app.state, pid(), parsed, plan.items, { fxOf, given: ui.given });
     const gaps = historyGaps(app.state, pid(), parsed, plan.items);
@@ -245,7 +247,7 @@ export function importForm() {
   function drawStatement() {
     plan = planStatement(app.state, pid(), parsed, ui.date, ui.types);
     const mark = (id, status) => (status === 'same' ? '✓' : status === 'type' ? '' : `<input type="checkbox" data-pick="${id}" ${stOn(id, status) ? 'checked' : ''} aria-label="Importar">`);
-    const type = plan.rows.filter((r) => r.status === 'type');
+    const type = plan.rows.filter((r) => r.status === 'type' || ui.types[r.sym]);
     const diff = plan.rows.filter((r) => r.status === 'diff');
     const n = plan.rows.filter((r) => adds(r) && stOn('p' + r.n, r.status)).length + plan.cash.filter((c) => stOn('c' + c.ccy, c.status)).length;
     box.innerHTML = `<p class="imp-sum"><b>Estado de cuenta de ${parsed.broker}</b></p>
