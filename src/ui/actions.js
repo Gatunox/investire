@@ -10,7 +10,8 @@ import { fxAt } from '../core/quotes.js';
 import { parse, money } from './fmt.js';
 import { txForm, instForm, pfForm, cashForm, cashMoveForm, flowForm, receiveForm, yearEndForm, openModal, confirmDialog, pinForm } from './forms.js';
 import { importForm } from './import.js';
-import { label, defaultReportYear, pricesTable } from './views.js';
+import { removeTxs } from '../core/importer.js';
+import { label, shownTxs, defaultReportYear, pricesTable } from './views.js';
 
 function download(name, text, type) {
   const url = URL.createObjectURL(new Blob([text], { type }));
@@ -113,9 +114,22 @@ export const actions = {
   async 'tx-del'(el) {
     const t = app.state.txs.find((x) => x.id === el.dataset.id);
     if (!t || !await confirmDialog({ title: 'Borrar operación', message: `¿Borrar la operación de ${t.key} del ${t.date}?` })) return;
-    app.state.txs = app.state.txs.filter((x) => x.id !== t.id);
-    for (const f of app.state.flows) if (f.txIds?.includes(t.id)) { f.status = 'pending'; f.txIds = f.txIds.filter((i) => i !== t.id); }
+    removeTxs(app.state, new Set([t.id]));
     app.commit();
+  },
+  async 'tx-del-all'() {
+    const list = shownTxs(app);
+    const names = app.state.portfolios.filter((p) => list.some((t) => t.pid === p.id)).map((p) => p.name).join(', ');
+    const f = app.view.txFilter;
+    const n = list.length === 1 ? 'la única operación' : `las ${list.length} operaciones`;
+    if (!await confirmDialog({
+      title: 'Borrar todo',
+      message: `${list.length === 1 ? 'Se borra' : 'Se borran'} ${n} de la lista${f ? ` (filtro: "${f}")` : ''}. Carteras: ${names}. Cambian las posiciones y el saldo de las cuentas que movieron; los ingresos y egresos de Efectivo no se borran. No se puede deshacer: si tenés dudas, descargá antes un respaldo desde Configuración.`,
+      ok: `Borrar ${list.length}`,
+    })) return;
+    removeTxs(app.state, new Set(list.map((t) => t.id)));
+    app.commit();
+    toast('Operaciones borradas');
   },
   'inst-open'(el) { instForm(el.dataset.key); },
 

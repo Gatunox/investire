@@ -316,6 +316,18 @@ export function applyStatement(state, pid, parsed, rows, ccys, { date, file = ''
 // Operaciones y movimientos que vinieron de un archivo: id → importación (el resto se cargó a mano)
 export const importedIds = (state) => new Map(state.imports.flatMap((b) => [...b.ids, ...b.replaced.map((r) => r.rec.id)].map((id) => [id, b])));
 
+// Borra operaciones: los cobros que dependían de ellas vuelven a pendientes, y si no queda nada de un
+// estado de cuenta importado, los movimientos anteriores a su fecha se pueden volver a importar
+export function removeTxs(state, ids) {
+  state.txs = state.txs.filter((t) => !ids.has(t.id));
+  for (const f of state.flows) if (f.txIds?.some((i) => ids.has(i))) { f.status = 'pending'; f.txIds = f.txIds.filter((i) => !ids.has(i)); }
+  for (const b of state.imports) {
+    if (!b.cut || state.txs.some((t) => b.ids.includes(t.id))) continue;
+    delete state.portfolios.find((p) => p.id === b.pid)?.statementDate;
+    delete b.cut;
+  }
+}
+
 export function undoImport(state, id) {
   const b = state.imports.find((x) => x.id === id);
   if (!b) return;

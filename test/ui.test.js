@@ -355,3 +355,24 @@ test('importar del broker: elegir archivo, revisar, importar y deshacer', async 
   assert.equal($('#imp [data-cost="2"]').value, '13805,008');
   $('#modal').close();
 });
+
+test('borrar todo: sólo lo que está a la vista, y previa confirmación', async () => {
+  await tab('operaciones');
+  const total = app.state.txs.length;
+  const key = app.state.txs[0].key;
+  app.view.txFilter = key;
+  app.render();
+  const shown = $$('main tbody tr').length;
+  assert.ok(shown > 0 && shown < total);
+  await click('[data-act="tx-del-all"]');
+  assert.match($('#confirm').textContent, new RegExp(`Borrar ${shown}`));
+  $('#confirm').close('no');
+  await tick(20);
+  assert.equal(app.state.txs.length, total);
+  await click('[data-act="tx-del-all"]');
+  $('#confirm').close('yes');
+  await tick(20);
+  assert.equal(app.state.txs.length, total - shown);
+  app.view.txFilter = '';
+  app.render();
+});

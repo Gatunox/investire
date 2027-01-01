@@ -9,7 +9,7 @@ import { market } from '../src/core/quotes.js';
 import { readXlsx } from '../src/core/xlsx.js';
 import { parsePPI } from '../src/core/ppi.js';
 import { parseBalanz } from '../src/core/balanz.js';
-import { planMoves, applyMoves, planStatement, applyStatement, undoImport, oversold } from '../src/core/importer.js';
+import { planMoves, applyMoves, planStatement, applyStatement, undoImport, oversold, removeTxs } from '../src/core/importer.js';
 
 const close = (a, b, eps = 0.005) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 const read = async (x) => parseBalanz(await readXlsx(xlsx(x)));
@@ -133,4 +133,16 @@ test('Mis Instrumentos: precio promedio, moneda real del precio y fondos en dól
   assert.equal(x.items[0].status, 'new');
   applyMoves(s, 'p', c, fresh(x));
   close(cashBalance(s, s.cash[0]), x.items[0].open ? 0 : 1002);
+});
+
+test('borrar todas las operaciones de un estado de cuenta permite volver a importar lo anterior', async () => {
+  const s = setup();
+  const st = await read(HOLDINGS);
+  applyStatement(s, 'p', st, planStatement(s, 'p', st, st.date).rows, [], { date: st.date });
+  const ids = s.txs.map((t) => t.id);
+  removeTxs(s, new Set(ids.slice(1)));
+  assert.equal(s.portfolios[0].statementDate, '2026-12-30');
+  removeTxs(s, new Set(ids));
+  assert.equal(s.portfolios[0].statementDate, undefined);
+  assert.ok(planMoves(s, 'p', await read(ORDERS)).items.every((x) => x.status !== 'before'));
 });

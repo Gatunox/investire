@@ -505,13 +505,19 @@ export const origin = (imp, id) => {
 };
 
 // ── Operaciones ───────────────────────────────────────────────────────────
-function tabOperaciones(app, c) {
-  const s = app.state;
+const pfNameOf = (s) => (id) => s.portfolios.find((p) => p.id === id)?.name || '?';
+// las operaciones a la vista: carteras elegidas y filtro
+export function shownTxs(app) {
+  const s = app.state, pids = app.pids(), pfName = pfNameOf(s);
   const f = (app.view.txFilter || '').toUpperCase();
-  const pfName = (id) => s.portfolios.find((p) => p.id === id)?.name || '?';
-  const list = sortTxs(s.txs).reverse()
-    .filter((t) => !c.pids || c.pids.has(t.pid))
+  return sortTxs(s.txs).reverse()
+    .filter((t) => s.instruments[t.key] && (!pids || pids.has(t.pid)))
     .filter((t) => !f || t.key.includes(f) || pfName(t.pid).toUpperCase().includes(f) || (t.note || '').toUpperCase().includes(f));
+}
+
+function tabOperaciones(app) {
+  const s = app.state, pfName = pfNameOf(s);
+  const list = shownTxs(app);
   const fees = effectiveFeePct(list, s.instruments, unitFactor);
   const imp = importedIds(s);
   return `<div class="card">
@@ -522,10 +528,9 @@ function tabOperaciones(app, c) {
       <button class="primary" data-act="tx-new">+ Nueva operación</button></div>
     ${fees ? `<p class="small muted" style="margin-bottom:8px">Comisión efectiva promedio de estas operaciones: <b>${num(fees.pct, 3)}%</b> (${fees.n} operaciones con comisión).</p>` : ''}
     ${list.length ? `<div class="tbl-wrap"><table>
-      <thead><tr><th>Fecha</th><th>Cartera</th><th>Operación</th><th>Activo</th><th>Tipo de activo</th><th class="n">Cantidad</th><th class="n">Precio</th><th class="n">Comisión</th><th class="n">Total</th><th class="n">TC MEP / CCL</th><th>Nota</th><th></th></tr></thead>
+      <thead><tr><th>Fecha</th><th>Cartera</th><th>Operación</th><th>Activo</th><th>Tipo de activo</th><th class="n">Cantidad</th><th class="n">Precio</th><th class="n">Comisión</th><th class="n">Total</th><th class="n">TC MEP / CCL</th><th>Nota</th><th class="n"><button class="ghost" data-act="tx-del-all" title="Borrar todas las operaciones de esta lista">✕ Todo</button></th></tr></thead>
       <tbody>${list.map((t) => {
         const inst = s.instruments[t.key];
-        if (!inst) return '';
         const uf = unitFactor(inst);
         const kind = t.kind === 'INCOME' ? FLOW_TYPES[t.sub] || 'Cobro' : kindLabel(t);
         const total = t.kind === 'INCOME' ? incomeAmount(t) : t.qty * t.price * uf + (t.kind === 'BUY' ? 1 : -1) * (Number(t.fee) || 0);
