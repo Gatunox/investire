@@ -95,24 +95,49 @@ function parseMoves(rows) {
   }
   // una compra o una colocación siempre es un egreso: si figura en positivo, el signo no dice nada
   const signed = !list.some((x) => x.cash > 0 && /^BOLETO \/ \d+ \/ (COMPRA|APCOLCON)\b/.test(norm(x.desc)));
-  const items = pairCauciones(list.map(({ kind, price, end, qty, ...x }) => ({ ...x, ...readMove({ ...x, kind, price, end, qty }, signed) })));
+  const items = pairCauciones((signed ? joinFunds(list, skipped) : list).map(({ kind, price, end, qty, ...x }) => ({ ...x, ...readMove({ ...x, kind, price, end, qty }, signed) })));
   items.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   return { broker: 'Balanz', kind: 'moves', fees: true, decimals: DECIMALS, names: {}, balances: [], internal: 0, skipped, items: items.map((x, n) => ({ n, ...x })) };
 }
 
-function readMove({ desc, cash, qty, price, end, kind, sym }, signed) {
+// Un fondo figura dos veces con signo contrario: la liquidación, y el pase desde o hacia la cuenta ("Suscripción
+// desde Balanz"), que a su vez puede tener su recibo o comprobante. El efectivo lo mueve sólo la liquidación.
+function joinFunds(list, skipped) {
+  const gone = new Set();
+  const find = (l, re, cash) => list.find((x) => !gone.has(x) && re.test(norm(x.desc)) && x.ccy === l.ccy && Math.abs(x.cash - cash) < 0.05
+    && Math.abs(Date.parse(x.date) - Date.parse(l.date)) <= 5 * 864e5);
+  const out = list.map((l) => {
+    const name = norm(l.desc).match(FUND)?.[2];
+    if (!name) return l;
+    const pass = find(l, l.cash < 0 ? /^SUSCRIPCION DESDE / : /^RESCATE A /, -l.cash);
+    const slip = pass && find(l, l.cash < 0 ? /^COMPROBANTE DE PAGO/ : /^RECIBO DE COBRO/, l.cash);
+    for (const x of [pass, slip]) if (x) { gone.add(x); skipped.push({ date: x.date, desc: x.desc, sym: x.sym || '', skip: 'Pase de la misma suscripción o rescate, que ya entra por su liquidación' }); }
+    return { ...l, sym: l.sym || pass?.sym || name, qty: l.qty || pass?.qty || 0 };
+  });
+  return out.filter((_, i) => !gone.has(list[i]));
+}
+const FUND = /^LIQUIDACION DE (SUSCRIPCION|RESCATE) \/ \d+ \/ (.+)$/;
+
+function readMove({ desc, ccy, cash, qty, price, end, kind, sym }, signed) {
   const d = norm(desc), abs = Math.abs(cash);
   const review = (why) => ({ op: 'CASH', sub: 'OTHER', sym: undefined, why });
   const hint = TYPES_OF.find(([re]) => re.test(kind))?.[1] || null;
   const m = d.match(/^BOLETO \/ (\d+) \/ (\S+)(?: \/ (\d+))?/);
   if (m?.[2] === 'APCOLCON') return { ...review('Colocación de una caución sin su vencimiento en el archivo'), op: 'OPEN', id: Number(m[1]), cash: -abs };
   if (m?.[2] === 'APCOLFUT') return { ...review('Vencimiento de una caución sin su colocación en el archivo'), op: 'CLOSE', id: Number(m[1]), days: Number(m[3]), end, cash: abs };
-  const side = (m?.[2] || d).match(/^(COMPRA|VENTA|SUSCRIPCION|RESCATE)\b/)?.[1];
+  if (signed && FUND.test(d)) {
+    if (!(qty > 0)) return review('El archivo no trae la cantidad de cuotapartes');
+    return { op: cash < 0 ? 'BUY' : 'SELL', sym, qty, unit: abs / qty, hint: 'OTHER' };
+  }
+  // una operación en dólares tiene otra fila, en pesos, con sus gastos
+  if (m && sym && ccy === 'ARS' && cash < 0 && /\/ (USD|U\$S|US\$)\S*$/.test(d)) return { op: 'INC', sub: 'FEE', hint };
+  // un boleto con otro nombre (licitación…) es compra o venta según el signo, si la cantidad por el precio cierra
+  const side = (m?.[2] || d).match(/^(COMPRA|VENTA|SUSCRIPCION|RESCATE)\b/)?.[1] || (m && signed && qty > 0 && price > 0 && (cash < 0 ? 'COMPRA' : 'VENTA'));
   if (side && sym) {
     const buy = side === 'COMPRA' || side === 'SUSCRIPCION';
     const unit = price / perUnit(price, qty, abs);
     const fee = buy ? abs - qty * unit : qty * unit - abs;
-    if (!(qty > 0) || !(unit > 0) || (signed && buy !== cash < 0) || Math.abs(fee) > abs * 0.05) return review('La cantidad por el precio no da el importe');
+    if (!(qty > 0) || !(unit > 0) || (signed && buy !== cash < 0) || Math.abs(fee) > abs * 0.05) return review(qty > 0 && unit > 0 ? `${sym}: la cantidad por el precio no da el importe` : `${sym}: el archivo no trae la cantidad o el precio`);
     return { op: buy ? 'BUY' : 'SELL', sym, qty, unit, hint, cash: buy ? -abs : abs };
   }
   if (/^RECIBO DE COBRO/.test(d) && (!signed || cash > 0)) return { op: 'CASH', sub: 'DEPOSIT', cash: abs };
@@ -127,18 +152,43 @@ function readMove({ desc, cash, qty, price, end, kind, sym }, signed) {
   return review('Concepto que la app no conoce');
 }
 
-// La colocación (APCOLCON) y el vencimiento (APCOLFUT) de una caución son dos boletos seguidos del mismo día
+// La colocación (APCOLCON) y el vencimiento (APCOLFUT) de una caución son boletos seguidos del mismo día.
+// Varias cauciones pueden salir de una sola colocación por el total.
 function pairCauciones(items) {
   const used = new Set();
-  const byId = (a, b) => a.id - b.id;
-  for (const o of items.filter((x) => x.op === 'OPEN').sort(byId)) {
-    const c = items.filter((x) => x.op === 'CLOSE' && !used.has(x) && x.id > o.id && x.date === o.date && x.ccy === o.ccy && x.end && x.cash >= -o.cash && x.cash < -o.cash * 1.2).sort(byId)[0];
-    if (!c) continue;
-    used.add(o).add(c);
-    items.push({ date: o.date, ccy: o.ccy, desc: `Caución colocadora ${c.days} día${c.days > 1 ? 's' : ''}`, op: 'CAUC', qty: -o.cash, days: c.days, end: c.end, back: c.cash });
+  const opens = items.filter((x) => x.op === 'OPEN').sort((a, b) => a.id - b.id);
+  for (const o of opens) {
+    const total = -o.cash;
+    const fits = (sum) => sum >= total && sum < total * 1.2;
+    const after = items.filter((x) => x.op === 'CLOSE' && !used.has(x) && x.id > o.id && x.date === o.date && x.ccy === o.ccy && x.end).sort((a, b) => a.id - b.id);
+    const next = opens.find((x) => x.id > o.id && x.date === o.date && x.ccy === o.ccy)?.id ?? Infinity;
+    let group = [], sum = 0;
+    for (const c of after) { if (c.id > next || sum >= total) break; group.push(c); sum += c.cash; }
+    if (!fits(sum)) group = after.filter((c) => fits(c.cash)).slice(0, 1);
+    if (!group.length) continue;
+    const parts = principals(total, group);
+    used.add(o);
+    group.forEach((c, i) => {
+      used.add(c);
+      items.push({ date: o.date, ccy: o.ccy, desc: `Caución colocadora ${c.days} día${c.days > 1 ? 's' : ''}`, op: 'CAUC', qty: parts[i], days: c.days, end: c.end, back: c.cash,
+        ...(group.length > 1 && { hintText: 'Salió junto con otra: el capital de cada una se estima con la misma tasa' }) });
+    });
   }
   // un vencimiento suelto mueve el efectivo el día que se cobra
   return items.filter((x) => !used.has(x)).map(({ id, ...x }) => (x.op === 'OPEN' ? { ...x, op: 'CASH' } : x.op === 'CLOSE' ? { ...x, op: 'CASH', date: x.end || x.date } : x));
+}
+
+// Capital de cada caución: el archivo sólo trae el total, se reparte con la tasa que lo explica
+function principals(total, group) {
+  const at = (rate) => group.map((c) => c.cash / (1 + rate * c.days / 365));
+  let lo = 0, hi = 100;
+  for (let i = 0; i < 100; i++) {
+    const mid = (lo + hi) / 2;
+    if (at(mid).reduce((a, b) => a + b, 0) > total) lo = mid; else hi = mid;
+  }
+  const out = at(lo).map((v) => Math.round(v * 100) / 100);
+  out[0] = Math.round((total - out.slice(1).reduce((a, b) => a + b, 0)) * 100) / 100;
+  return out;
 }
 
 // ── Tenencias ─────────────────────────────────────────────────────────────

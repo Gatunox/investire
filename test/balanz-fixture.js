@@ -43,3 +43,20 @@ export const MOVES = {
     mv('Boleto / 90 / COMPRA / 0 / TZXD8 / $', '2026-10-16', -6261.15, { t: 'TZXD8', k: 'Bonos', q: 7000, p: 89 }),
     mv('Boleto / 89 / VENTA / 0 / QQQ / $', '2026-10-14', 234820, { t: 'QQQ', k: 'Cedears', q: 4, p: 59000 })],
 };
+
+const usd = { m: 'Dólares' };
+export const MOVES2 = {
+  movimientos: [MH,
+    mv('Boleto / 201 / APCOLCON / 0 / $', '2026-12-04', -300000),
+    mv('Boleto / 202 / APCOLFUT / 5 / $', '2026-12-04', 100273.97, { end: '2026-12-09' }), // 20 %
+    mv('Boleto / 203 / APCOLFUT / 31 / $', '2026-12-04', 203397.26, { end: '2027-01-04' }),
+    mv('Liquidación de Rescate / 24 / BALANZ CAPITAL AHORRO A', '2026-11-25', 260000, { t: 'BCAHA', k: 'Fondos', q: 1000.5, p: 259.87 }),
+    mv('Rescate a Balanz', '2026-11-25', -260000, { t: 'BCAHA', k: 'Fondos' }),
+    mv('Recibo de Cobro / 77', '2026-11-25', 260000),
+    mv('Liquidación de Suscripción / 22 / BALANZ CAPITAL AHORRO A', '2026-10-23', -255000),
+    mv('Suscripción desde Balanz', '2026-10-23', 255000, { t: 'BCAHA', k: 'Fondos', q: 1000.5, p: 254.87 }),
+    mv('Boleto / 180 / COMPRA / 1 / TLCPO / usd', '2026-09-09', -1030, { ...usd, t: 'TLCPO', k: 'Corporativos', q: 1000, p: 1.03 }),
+    mv('Boleto / 180 / COMPRA / 1 / TLCPO / usd', '2026-09-09', -7500, { t: 'TLCPO', k: 'Corporativos', q: 1000, p: 1.03 }),
+    mv('Boleto / 170 / LICITACION / 1 / YM41O / usd', '2026-09-01', -500, { ...usd, t: 'YM41O', k: 'Corporativos', q: 500, p: 100 }),
+    mv('Liquidación de Suscripción / 11 / Balanz Otro', '2026-08-31', -100, usd)],
+};

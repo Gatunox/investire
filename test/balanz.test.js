@@ -2,7 +2,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { xlsx } from './ppi-fixture.js';
-import { ORDERS, HOLDINGS, MOVES } from './balanz-fixture.js';
+import { ORDERS, HOLDINGS, MOVES, MOVES2 } from './balanz-fixture.js';
 import { emptyState, cashBalance, FEE_PRESETS } from '../src/core/model.js';
 import { runLedger } from '../src/core/ledger.js';
 import { market } from '../src/core/quotes.js';
@@ -199,4 +199,25 @@ test('movimientos sin signo: se deducen las operaciones y el resto va a revisar'
   assert.equal(items.filter((x) => x.op === 'CAUC').length, 2);
   assert.equal(items.find((x) => x.sub === 'WITHDRAW').cash, -7000);
   assert.equal(items.filter((x) => x.status === 'review').length, 3);
+});
+
+test('movimientos: una colocación con dos vencimientos, fondos con su pase, gastos en pesos y licitaciones', async () => {
+  const s = setup();
+  const p = await read(MOVES2);
+  const plan = planMoves(s, 'p', p);
+  const cauc = plan.items.filter((x) => x.op === 'CAUC');
+  assert.equal(cauc.length, 2);
+  close(cauc[0].qty, 100000, 1); close(cauc[1].qty, 200000, 1);
+  close(cauc[0].qty + cauc[1].qty, 300000, 1e-6);
+  assert.deepEqual(plan.items.filter((x) => x.op !== 'CAUC').map((x) => [x.sym, x.op, x.sub, x.qty, x.ccy, x.status]), [
+    ['BCAHA', 'SELL', undefined, 1000.5, 'ARS', 'new'], ['BCAHA', 'BUY', undefined, 1000.5, 'ARS', 'new'],
+    ['TLCPO', 'BUY', undefined, 1000, 'MEP', 'new'], ['TLCPO', 'INC', 'FEE', undefined, 'ARS', 'new'],
+    ['YM41O', 'BUY', undefined, 500, 'MEP', 'new'], [undefined, 'CASH', 'OTHER', undefined, 'MEP', 'review']]);
+  assert.equal(p.skipped.length, 3);
+  applyMoves(s, 'p', p, fresh(plan));
+  const open = cauc[1].open ? 203397.26 : 0;
+  close(cashBalance(s, s.cash[0]), -300000 + 100273.97 + 203397.26 - open + 260000 - 255000 - 7500);
+  close(cashBalance(s, s.cash[1]), -1530);
+  close(runLedger(s).positions.get('p|OTHER:BCAHA').qty, 0, 1e-9);
+  assert.ok(planMoves(s, 'p', p).items.every((x) => x.status === 'same' || x.status === 'review'));
 });
