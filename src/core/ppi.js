@@ -146,8 +146,37 @@ function pairCauciones(items) {
     used.add(c).add(o);
     items.push({ date: o.date, end: c.date, ccy: o.ccy, desc: `Caución colocadora ${c.days} día${c.days > 1 ? 's' : ''}`, op: 'CAUC', qty: -o.cash, back: c.cash, days: c.days, cash: c.cash + o.cash });
   }
+  // dos cauciones del mismo día pueden salir de un solo débito por el total
+  for (const o of items.filter((x) => x.op === 'OPEN' && !used.has(x))) {
+    const total = -o.cash;
+    const held = (c) => (Date.parse(c.date) - Date.parse(o.date)) / 864e5;
+    const left = items.filter((x) => x.op === 'CLOSE' && !used.has(x) && x.ccy === o.ccy && held(x) >= x.days && held(x) <= x.days + 5);
+    const pair = left.flatMap((a, i) => left.slice(i + 1).map((b) => [a, b]))
+      .find((g) => { const sum = g[0].cash + g[1].cash; return sum > total && (sum / total - 1) * 365 / Math.max(...g.map(held)) < 2; });
+    if (!pair) continue;
+    used.add(o);
+    const parts = principals(total, pair);
+    pair.forEach((c, i) => {
+      used.add(c);
+      items.push({ date: o.date, end: c.date, ccy: o.ccy, desc: `Caución colocadora ${c.days} día${c.days > 1 ? 's' : ''}`, op: 'CAUC', qty: parts[i], back: c.cash, days: c.days, cash: c.cash - parts[i], hintText: SPLIT });
+    });
+  }
   return items.filter((x) => !used.has(x)).map((x) => (x.op === 'OPEN' || x.op === 'CLOSE' ? { ...x, op: 'CASH' } : x));
 }
+
+// Capital de cada caución: el archivo sólo trae el total, se reparte con la tasa que lo explica
+export function principals(total, group) {
+  const at = (rate) => group.map((c) => c.cash / (1 + rate * c.days / 365));
+  let lo = 0, hi = 100;
+  for (let i = 0; i < 100; i++) {
+    const mid = (lo + hi) / 2;
+    if (at(mid).reduce((a, b) => a + b, 0) > total) lo = mid; else hi = mid;
+  }
+  const out = at(lo).map((v) => Math.round(v * 100) / 100);
+  out[0] = Math.round((total - out.slice(1).reduce((a, b) => a + b, 0)) * 100) / 100;
+  return out;
+}
+export const SPLIT = 'Salió junto con otra: el capital de cada una se estima con la misma tasa';
 
 // Pases entre cuentas del broker de la misma moneda (las CV7000, o la CV10000 y la MEP): en la app son
 // una sola cuenta, así que se anulan

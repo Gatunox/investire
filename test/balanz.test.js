@@ -213,7 +213,7 @@ test('movimientos: una colocación con dos vencimientos, fondos con su pase, gas
     ['BCAHA', 'SELL', undefined, 1000.5, 'ARS', 'new'], ['BCAHA', 'BUY', undefined, 1000.5, 'ARS', 'new'],
     ['TLCPO', 'BUY', undefined, 1000, 'MEP', 'new'], ['TLCPO', 'INC', 'FEE', undefined, 'ARS', 'new'],
     ['YM41O', 'BUY', undefined, 500, 'MEP', 'new'], [undefined, 'CASH', 'OTHER', undefined, 'MEP', 'review']]);
-  assert.equal(p.skipped.length, 3);
+  assert.equal(p.skipped.length, 5);
   applyMoves(s, 'p', p, fresh(plan));
   const open = cauc[1].open ? 203397.26 : 0;
   close(cashBalance(s, s.cash[0]), -300000 + 100273.97 + 203397.26 - open + 260000 - 255000 - 7500);

@@ -514,3 +514,20 @@ test('el promedio se pregunta en la moneda de la posición aunque la primera ope
   setAverage(s, t, 32389.66, 'ARS');
   close(avg(), 32389.66);
 });
+
+test('cauciones: un solo débito por dos colocaciones se reparte entre las dos liquidaciones', async () => {
+  const H = ['Fecha', 'Descripción', 'Cantidad', 'Precio', 'Importe', 'Saldo', 'Moneda'];
+  const p = parsePPI(await readXlsx(xlsx({ Pesos: [H,
+    ['14/08/2025', 'Liquidación caución colocadora 7 días', 0, 0, 200767.12, 0, 'Pesos'], // 20 %
+    ['12/08/2025', 'Liquidación caución colocadora 5 días', 0, 0, 100273.97, 0, 'Pesos'],
+    ['07/08/2025', 'Caución colocadora', 0, 0, -300000, 0, 'Pesos']] })));
+  assert.deepEqual(p.items.map((x) => [x.op, x.date, x.end]).sort(), [['CAUC', '2025-08-07', '2025-08-12'], ['CAUC', '2025-08-07', '2025-08-14']]);
+  const q = p.items.map((x) => x.qty).sort((a, b) => a - b);
+  close(q[0], 100000, 1);
+  close(q[0] + q[1], 300000, 1e-6);
+  const s = setup();
+  const plan = planMoves(s, 'p', p);
+  applyMoves(s, 'p', p, all(plan));
+  close(cashBalance(s, s.cash[0]), 1041.09);
+  assert.ok(planMoves(s, 'p', p).items.every((x) => x.status === 'same'));
+});

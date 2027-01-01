@@ -58,5 +58,7 @@ export const MOVES2 = {
     mv('Boleto / 180 / COMPRA / 1 / TLCPO / usd', '2026-09-09', -1030, { ...usd, t: 'TLCPO', k: 'Corporativos', q: 1000, p: 1.03 }),
     mv('Boleto / 180 / COMPRA / 1 / TLCPO / usd', '2026-09-09', -7500, { t: 'TLCPO', k: 'Corporativos', q: 1000, p: 1.03 }),
     mv('Boleto / 170 / LICITACION / 1 / YM41O / usd', '2026-09-01', -500, { ...usd, t: 'YM41O', k: 'Corporativos', q: 500, p: 100 }),
+    mv('Movimiento Manual / Renta CV 7.000 a Cable', '2026-07-30', 26.02, { m: 'US Dollar (Cable)' }),
+    mv('Movimiento Manual / Renta CV 7.000 a Cable', '2026-07-30', -26.02, { m: 'Dólares C.V. 7000' }),
     mv('Liquidación de Suscripción / 11 / Balanz Otro', '2026-08-31', -100, usd)],
 };

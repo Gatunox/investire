@@ -2,7 +2,7 @@
 //   Mis Instrumentos  las tenencias (Ticker, Tipo de Instrumento, Nominales, Precio, Precio promedio de compra…), sin el efectivo
 //   ordenes           las órdenes (Operacion, Estado, Ticker, Cantidad Operada, Precio Operado…), sin comisiones, saldos ni cobros
 //   movimientos       lo que pasó por la cuenta (descripción, Ticker, Concertacion, Cantidad, Precio, Liquidacion, Moneda, Importe), sin saldos
-import { norm, columns, cellNum, cellDate } from './ppi.js';
+import { norm, columns, cellNum, cellDate, principals, SPLIT } from './ppi.js';
 import { depositMaturity } from './model.js';
 
 export const DECIMALS = 3; // Balanz exporta importes y precios con muchos más
@@ -95,9 +95,21 @@ function parseMoves(rows) {
   }
   // una compra o una colocación siempre es un egreso: si figura en positivo, el signo no dice nada
   const signed = !list.some((x) => x.cash > 0 && /^BOLETO \/ \d+ \/ (COMPRA|APCOLCON)\b/.test(norm(x.desc)));
-  const items = pairCauciones((signed ? joinFunds(list, skipped) : list).map(({ kind, price, end, qty, ...x }) => ({ ...x, ...readMove({ ...x, kind, price, end, qty }, signed) })));
+  const items = pairCauciones((signed ? joinFunds(dropPasses(list, skipped), skipped) : list).map(({ kind, price, end, qty, ...x }) => ({ ...x, ...readMove({ ...x, kind, price, end, qty }, signed) })));
   items.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   return { broker: 'Balanz', kind: 'moves', fees: true, decimals: DECIMALS, names: {}, balances: [], internal: 0, skipped, items: items.map((x, n) => ({ n, ...x })) };
+}
+
+// Pases entre cuentas de la misma moneda ("Renta CV 7.000 a Cable"): en la app son una sola, así que se anulan
+function dropPasses(list, skipped) {
+  const gone = new Set();
+  const manual = list.filter((x) => /^MOVIMIENTO MANUAL/.test(norm(x.desc)));
+  for (const a of manual.filter((x) => x.cash > 0)) {
+    const b = manual.find((x) => !gone.has(x) && x.ccy === a.ccy && x.date === a.date && Math.abs(x.cash + a.cash) < 0.005);
+    if (!b) continue;
+    for (const x of [a, b]) { gone.add(x); skipped.push({ date: x.date, desc: x.desc, sym: x.sym || '', skip: 'Pase entre dos cuentas que en la app son una sola' }); }
+  }
+  return list.filter((x) => !gone.has(x));
 }
 
 // Un fondo figura dos veces con signo contrario: la liquidación, y el pase desde o hacia la cuenta ("Suscripción
@@ -171,24 +183,11 @@ function pairCauciones(items) {
     group.forEach((c, i) => {
       used.add(c);
       items.push({ date: o.date, ccy: o.ccy, desc: `Caución colocadora ${c.days} día${c.days > 1 ? 's' : ''}`, op: 'CAUC', qty: parts[i], days: c.days, end: c.end, back: c.cash,
-        ...(group.length > 1 && { hintText: 'Salió junto con otra: el capital de cada una se estima con la misma tasa' }) });
+        ...(group.length > 1 && { hintText: SPLIT }) });
     });
   }
   // un vencimiento suelto mueve el efectivo el día que se cobra
   return items.filter((x) => !used.has(x)).map(({ id, ...x }) => (x.op === 'OPEN' ? { ...x, op: 'CASH' } : x.op === 'CLOSE' ? { ...x, op: 'CASH', date: x.end || x.date } : x));
-}
-
-// Capital de cada caución: el archivo sólo trae el total, se reparte con la tasa que lo explica
-function principals(total, group) {
-  const at = (rate) => group.map((c) => c.cash / (1 + rate * c.days / 365));
-  let lo = 0, hi = 100;
-  for (let i = 0; i < 100; i++) {
-    const mid = (lo + hi) / 2;
-    if (at(mid).reduce((a, b) => a + b, 0) > total) lo = mid; else hi = mid;
-  }
-  const out = at(lo).map((v) => Math.round(v * 100) / 100);
-  out[0] = Math.round((total - out.slice(1).reduce((a, b) => a + b, 0)) * 100) / 100;
-  return out;
 }
 
 // ── Tenencias ─────────────────────────────────────────────────────────────
