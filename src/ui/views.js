@@ -227,10 +227,11 @@ function pnlChart(app, c) {
   return `<div class="pnl-list">${g.map((x) => {
     const v = x.pnl[b];
     const w = (Math.abs(v) / max) * 50;
-    return `<span class="sym" title="${esc(x.inst.name || '')}">${esc(label(x.inst))}</span>
+    const k = assetOf(x.inst);
+    return `<button type="button" class="pnl-row" data-act="pnl-mark" data-key="${esc(k)}" aria-pressed="${app.view.pnlMarks.has(k)}"><span class="sym" title="${esc(x.inst.name || '')}">${esc(label(x.inst))}</span>
       <span class="pnl-track"><span class="${v >= 0 ? 'pos' : 'neg'}" style="width:${w}%"></span></span>
       <span class="num ${cls(v)}">${signed(v, b)}</span>
-      <span class="num ${cls(v)}">${pct(x.pct[b], 1)}</span>`;
+      <span class="num ${cls(v)}">${pct(x.pct[b], 1)}</span></button>`;
   }).join('')}</div>`;
 }
 

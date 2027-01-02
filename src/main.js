@@ -16,7 +16,7 @@ export const app = {
   state: loaded.state || null,
   locked: !!loaded.locked,
   corrupt: loaded.corrupt || null, // datos guardados ilegibles: ver aviso en pantalla
-  view: { settings: false, tab: 'resumen', pnlBasis: null, split: false, typeFilter: '', txFilter: '', reportYear: null },
+  view: { settings: false, tab: 'resumen', pnlBasis: null, pnlMarks: new Set(), split: false, typeFilter: '', txFilter: '', reportYear: null },
   busy: false,
   lastLog: null,
   timer: null,

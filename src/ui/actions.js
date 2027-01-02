@@ -221,6 +221,11 @@ export const actions = {
     });
   },
 
+  'pnl-mark'(el) {
+    const on = !app.view.pnlMarks.delete(el.dataset.key);
+    if (on) app.view.pnlMarks.add(el.dataset.key);
+    el.setAttribute('aria-pressed', on);
+  },
   'pnl-basis'(el) { app.view.pnlBasis = el.dataset.ccy; app.state.settings.pnlBasis = el.dataset.ccy; app.commit(); },
   'type-filter'(el) { app.view.typeFilter = el.value; app.render(); },
   split(el) { app.view.split = el.checked; app.render(); },

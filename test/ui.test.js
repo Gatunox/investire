@@ -590,3 +590,18 @@ test('caución abierta: Posiciones muestra lo que se cobra al vencer', async () 
   delete app.state.instruments[key];
   app.commit();
 });
+
+test('resumen: las filas de ganancia se marcan, siguen marcadas al redibujar y se desmarcan', async () => {
+  await tab('resumen');
+  const row = (i) => document.querySelectorAll('.pnl-row')[i];
+  row(0).click();
+  row(1).click();
+  app.render();
+  assert.equal(row(0).getAttribute('aria-pressed'), 'true');
+  assert.equal(row(1).getAttribute('aria-pressed'), 'true');
+  row(0).click();
+  app.render();
+  assert.equal(row(0).getAttribute('aria-pressed'), 'false');
+  assert.equal(row(1).getAttribute('aria-pressed'), 'true');
+  app.view.pnlMarks.clear();
+});
